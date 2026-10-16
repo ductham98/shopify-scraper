@@ -24,6 +24,7 @@ import {
   CheckSquare,
   SquareDashed,
   RotateCcw,
+  SlidersHorizontal,
 } from 'lucide-react';
 import JSZip from 'jszip';
 import {
@@ -41,6 +42,22 @@ import {
   generateShopifyCollectionCsv,
   generateCollectionProductMappingCsv,
 } from '../lib/csv-exporter';
+
+import { Button } from '../components/ui/button';
+import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '../components/ui/card';
+import { Badge } from '../components/ui/badge';
+import { Input } from '../components/ui/input';
+import { Tabs, TabsList, TabsTrigger, TabsContent } from '../components/ui/tabs';
+import { Progress } from '../components/ui/progress';
+import { Checkbox } from '../components/ui/checkbox';
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableHead,
+  TableRow,
+  TableCell,
+} from '../components/ui/table';
 
 export default function HomePage() {
   // Input & Configuration state
@@ -81,7 +98,7 @@ export default function HomePage() {
   // Scraped Data
   const [products, setProducts] = useState<ShopifyProduct[]>([]);
   const [collections, setCollections] = useState<ShopifyCollection[]>([]);
-  const [activeTab, setActiveTab] = useState<'products' | 'collections' | 'logs' | 'guide' | 'deploy'>('products');
+  const [activeTab, setActiveTab] = useState<string>('products');
 
   // Preview Filter
   const [searchQuery, setSearchQuery] = useState('');
@@ -162,7 +179,6 @@ export default function HomePage() {
 
       if (found.length > 0) {
         addLog(`✓ Đã tìm thấy ${found.length} Bộ sưu tập (Collections) của Store!`);
-        // If a collection handle was already extracted from URL, keep it selected; else select all by default
         if (collectionHandle && found.some((c) => c.handle === collectionHandle)) {
           setSelectedCollectionHandles([collectionHandle]);
         } else {
@@ -182,7 +198,6 @@ export default function HomePage() {
     }
   };
 
-  // Toggle collection selection
   const handleToggleCollection = (handle: string) => {
     setSelectedCollectionHandles((prev) => {
       if (prev.includes(handle)) {
@@ -283,7 +298,6 @@ export default function HomePage() {
               for (const prod of pageProducts) {
                 const key = String(prod.id || prod.handle);
                 if (loadedProductsMap.has(key)) {
-                  // Product already exists in another collection! Append this collection name
                   const existing = loadedProductsMap.get(key)!;
                   if (!existing.collections) {
                     existing.collections = [];
@@ -292,7 +306,6 @@ export default function HomePage() {
                     existing.collections.push(colTitle);
                   }
                 } else {
-                  // New product: initialize its collections array
                   prod.collections = [colTitle];
                   loadedProductsMap.set(key, prod);
                 }
@@ -300,9 +313,8 @@ export default function HomePage() {
 
               const currentList = Array.from(loadedProductsMap.values());
               setProducts([...currentList]);
-              addLog(`✓ Collection "${colTitle}" - Trang ${page}: +${pageProducts.length} sản phẩm. Tổng độc nhất: ${currentList.length}`);
+              addLog(`✓ Collection "${colTitle}" - Trang ${page}: +${pageProducts.length} sản phẩm. Tổng: ${currentList.length}`);
 
-              // Check max limit
               if (typeof maxProductsLimit === 'number' && currentList.length >= maxProductsLimit) {
                 addLog(`Đã đạt giới hạn số lượng cài đặt: ${maxProductsLimit} sản phẩm.`);
                 isStopRequested.current = true;
@@ -326,7 +338,6 @@ export default function HomePage() {
         // Mode: Crawl All Store Products
         addLog(`Bắt đầu cào Toàn Bộ Store từ ${storeDomain}...`);
 
-        // If collections also requested and not yet fetched
         if (fetchCollectionsAlso && loadedCollections.length === 0) {
           setProgressStatus('Đang quét danh sách Bộ sưu tập (Collections)...');
           addLog('Đang tải danh sách Collections...');
@@ -395,7 +406,6 @@ export default function HomePage() {
             for (const prod of pageProducts) {
               const key = String(prod.id || prod.handle);
               if (!prod.collections) {
-                // If user entered a specific collection initially
                 prod.collections = collectionHandle ? [collectionHandle] : ['All'];
               }
               loadedProductsMap.set(key, prod);
@@ -403,7 +413,7 @@ export default function HomePage() {
 
             const currentList = Array.from(loadedProductsMap.values());
             setProducts([...currentList]);
-            addLog(`✓ Tải thành công trang ${page}: +${pageProducts.length} sản phẩm. Tổng cộng: ${currentList.length}`);
+            addLog(`✓ Tải thành công trang ${page}: +${pageProducts.length} sản phẩm. Tổng: ${currentList.length}`);
 
             if (typeof maxProductsLimit === 'number' && currentList.length >= maxProductsLimit) {
               addLog(`Đã đạt giới hạn số lượng cài đặt: ${maxProductsLimit} sản phẩm.`);
@@ -444,7 +454,6 @@ export default function HomePage() {
     addLog('Đang hủy các tiến trình tiếp theo...');
   };
 
-  // Export handlers
   const downloadBlob = (blob: Blob, filename: string) => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -473,7 +482,7 @@ export default function HomePage() {
     const blob = new Blob([csvString], { type: 'text/csv;charset=utf-8;' });
     const filename = `shopify_products_${getStoreIdentifier()}_${Date.now()}.csv`;
     downloadBlob(blob, filename);
-    addLog(`Đã tải xuống file CSV sản phẩm: ${filename} (Có cột Collection: ${exportConfig.includeCollectionColumn ? 'CÓ' : 'KHÔNG'})`);
+    addLog(`Đã tải xuống file CSV sản phẩm: ${filename} (Cột Collection: ${exportConfig.includeCollectionColumn ? 'CÓ' : 'KHÔNG'})`);
   };
 
   const handleExportCollectionCsv = () => {
@@ -504,18 +513,15 @@ export default function HomePage() {
     const zip = new JSZip();
     const storeId = getStoreIdentifier();
 
-    // 1. Products CSV (with Collection column included)
     const productCsv = generateShopifyProductCsv(products, exportConfig);
     zip.file(`1_shopify_products_import_${storeId}.csv`, productCsv);
 
-    // 2. Collections CSV
     const colList = collections.length > 0 ? collections : discoveredCollections;
     if (colList.length > 0) {
       const colCsv = generateShopifyCollectionCsv(colList);
       zip.file(`2_shopify_collections_${storeId}.csv`, colCsv);
     }
 
-    // 3. Mapping CSV
     const mappingCsv = generateCollectionProductMappingCsv(
       collectionMode === 'custom' ? selectedCollectionHandles.join(', ') : 'all',
       collectionMode === 'custom' ? selectedCollectionHandles.join(', ') : 'all',
@@ -523,13 +529,11 @@ export default function HomePage() {
     );
     zip.file(`3_collection_products_mapping_${storeId}.csv`, mappingCsv);
 
-    // 4. Raw JSONs
     zip.file(`raw_products_${storeId}.json`, JSON.stringify(products, null, 2));
     if (colList.length > 0) {
       zip.file(`raw_collections_${storeId}.json`, JSON.stringify(colList, null, 2));
     }
 
-    // 5. Instruction guide file
     const readmeText = `=====================================================
 HƯỚNG DẪN IMPORT SẢN PHẨM VÀO CỬA HÀNG SHOPIFY
 =====================================================
@@ -565,7 +569,6 @@ CÁC BƯỚC IMPORT:
     addLog(`Đã tải xuống file Raw JSON: ${filename}`);
   };
 
-  // Stats calculation
   const totalVariants = useMemo(() => {
     return products.reduce((acc, p) => acc + (p.variants?.length || 1), 0);
   }, [products]);
@@ -574,7 +577,6 @@ CÁC BƯỚC IMPORT:
     return products.reduce((acc, p) => acc + (p.images?.length || 0), 0);
   }, [products]);
 
-  // Filtered collections for collection grid
   const filteredDiscoveredCollections = useMemo(() => {
     if (!collectionSearchQuery.trim()) return discoveredCollections;
     const q = collectionSearchQuery.toLowerCase();
@@ -583,7 +585,6 @@ CÁC BƯỚC IMPORT:
     );
   }, [discoveredCollections, collectionSearchQuery]);
 
-  // Vendors list for filtering
   const vendorList = useMemo(() => {
     const set = new Set<string>();
     for (const p of products) {
@@ -592,7 +593,6 @@ CÁC BƯỚC IMPORT:
     return Array.from(set).sort();
   }, [products]);
 
-  // Filtered products for table preview
   const filteredProducts = useMemo(() => {
     return products.filter((p) => {
       const matchSearch =
@@ -608,120 +608,124 @@ CÁC BƯỚC IMPORT:
   }, [products, searchQuery, selectedVendor]);
 
   return (
-    <div>
+    <div className="max-w-7xl mx-auto px-4 py-8 space-y-8">
       {/* Header */}
-      <header className="header-wrapper">
+      <header className="flex flex-col md:flex-row md:items-center justify-between pb-6 border-b border-border/60 gap-4">
         <div>
-          <div className="brand-badge">
-            <Sparkles size={14} />
-            <span>Shopify Data Harvester & Exporter</span>
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-primary/10 border border-primary/20 text-xs font-semibold text-primary mb-3">
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>Shopify Harvester with shadcn/ui & Tailwind</span>
           </div>
-          <h1 className="brand-title">
-            Shopify <span className="brand-title-accent">Store Harvester</span>
+          <h1 className="text-3xl md:text-4xl font-extrabold tracking-tight bg-gradient-to-r from-white via-slate-200 to-slate-400 bg-clip-text text-transparent">
+            Shopify <span className="bg-gradient-to-r from-indigo-400 via-purple-400 to-pink-400 bg-clip-text text-transparent">Store Harvester</span>
           </h1>
-          <p className="brand-subtitle">
-            Cào toàn bộ sản phẩm hoặc tùy chọn theo Collections — Tự động thêm cột Collection vào file CSV chuẩn để nhập trực tiếp vào Shopify.
+          <p className="text-sm md:text-base text-muted-foreground mt-1.5 max-w-2xl">
+            Tải toàn bộ sản phẩm hoặc tùy chọn theo Collections — Tự động tích hợp cột <strong>Collection</strong> vào CSV chuẩn để nhập trực tiếp vào Shopify Admin.
           </p>
         </div>
 
-        <div className="header-badges">
-          <span className="badge-tag">
-            <Rocket size={14} color="#10b981" />
-            Vercel Ready
-          </span>
-          <span className="badge-tag">
-            <FileSpreadsheet size={14} color="#38bdf8" />
-            Có sẵn cột Collection
-          </span>
-          <span className="badge-tag">
-            <CheckCircle2 size={14} color="#a855f7" />
-            Chuẩn Shopify Import CSV
-          </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant="outline" className="gap-1.5 py-1.5 px-3 bg-card/60 border-border/60">
+            <Rocket className="h-3.5 w-3.5 text-emerald-400" />
+            <span>Vercel Ready</span>
+          </Badge>
+          <Badge variant="outline" className="gap-1.5 py-1.5 px-3 bg-card/60 border-border/60">
+            <FileSpreadsheet className="h-3.5 w-3.5 text-sky-400" />
+            <span>Có Cột Collection</span>
+          </Badge>
+          <Badge variant="outline" className="gap-1.5 py-1.5 px-3 bg-card/60 border-border/60">
+            <CheckCircle2 className="h-3.5 w-3.5 text-purple-400" />
+            <span>Chuẩn Shopify CSV</span>
+          </Badge>
         </div>
       </header>
 
       {/* Main Input Card */}
-      <section className="glass-card">
-        <div className="url-input-container">
-          <div className="input-label">
-            <span>Nhập link Store hoặc link Collection Shopify:</span>
-            {parsedUrl.isValid && (
-              <span style={{ fontSize: '12px', color: '#38bdf8' }}>
-                Store gốc: <strong>{parsedUrl.baseUrl}</strong>
-              </span>
-            )}
-          </div>
-
-          <div style={{ display: 'flex', gap: '10px', alignItems: 'stretch', flexWrap: 'wrap' }}>
-            <div className="input-box-wrapper" style={{ flex: '1', minWidth: '280px' }}>
-              <div className="input-icon-prefix">
-                <Globe size={20} />
-              </div>
-              <input
-                type="text"
-                className="main-input"
-                placeholder="VD: https://gymshark.com hoặc https://store.myshopify.com/collections/frontpage"
-                value={urlInput}
-                onChange={(e) => handleUrlChange(e.target.value)}
-                disabled={isCrawling}
-              />
+      <Card className="border-border/70 shadow-lg shadow-black/20">
+        <CardContent className="p-6 md:p-8 space-y-6">
+          <div className="space-y-3">
+            <div className="flex items-center justify-between text-sm font-semibold">
+              <label htmlFor="url-input" className="text-foreground flex items-center gap-2">
+                <span>Nhập URL của Cửa hàng hoặc Bộ sưu tập Shopify:</span>
+              </label>
+              {parsedUrl.isValid && (
+                <span className="text-xs text-sky-400 font-medium">
+                  Host: <strong>{parsedUrl.baseUrl}</strong>
+                </span>
+              )}
             </div>
 
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={handleScanCollections}
-              disabled={!parsedUrl.isValid || isScanningCollections || isCrawling}
-              style={{ whiteSpace: 'nowrap', padding: '14px 20px' }}
-            >
-              {isScanningCollections ? (
-                <>
-                  <RotateCcw size={16} className="spin" />
-                  <span>Đang quét Collections...</span>
-                </>
-              ) : (
-                <>
-                  <Layers size={16} color="#38bdf8" />
-                  <span>Quét danh sách Collections</span>
-                </>
-              )}
-            </button>
-          </div>
+            <div className="flex flex-col sm:flex-row gap-3">
+              <div className="relative flex-1">
+                <Globe className="absolute left-3.5 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground pointer-events-none" />
+                <Input
+                  id="url-input"
+                  type="text"
+                  placeholder="VD: https://gymshark.com hoặc https://store.myshopify.com/collections/frontpage"
+                  className="pl-11 h-12 text-base bg-secondary/40 border-border/70 focus-visible:ring-primary"
+                  value={urlInput}
+                  onChange={(e) => handleUrlChange(e.target.value)}
+                  disabled={isCrawling}
+                />
+              </div>
 
-          {/* Quick Presets */}
-          <div className="presets-list">
-            <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Mẫu thử nhanh:</span>
-            <button
-              type="button"
-              className="preset-chip"
-              onClick={() => handleUrlChange('https://allbirds.com')}
-              disabled={isCrawling}
-            >
-              Allbirds Store (Nhiều Collection)
-            </button>
-            <button
-              type="button"
-              className="preset-chip"
-              onClick={() => handleUrlChange('https://gymshark.com')}
-              disabled={isCrawling}
-            >
-              Gymshark Store
-            </button>
-            <button
-              type="button"
-              className="preset-chip"
-              onClick={() => handleUrlChange('https://shop.fender.com/collections/electric-guitars')}
-              disabled={isCrawling}
-            >
-              Fender (Collection Guitars)
-            </button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="lg"
+                onClick={handleScanCollections}
+                disabled={!parsedUrl.isValid || isScanningCollections || isCrawling}
+                className="h-12 px-5 gap-2 border border-border/60 whitespace-nowrap"
+              >
+                {isScanningCollections ? (
+                  <>
+                    <RotateCcw className="h-4 w-4 animate-spin text-primary" />
+                    <span>Đang quét Collections...</span>
+                  </>
+                ) : (
+                  <>
+                    <Layers className="h-4 w-4 text-sky-400" />
+                    <span>Quét danh sách Collections</span>
+                  </>
+                )}
+              </Button>
+            </div>
+
+            {/* Quick Presets */}
+            <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+              <span className="text-muted-foreground">Mẫu thử nhanh:</span>
+              <button
+                type="button"
+                className="px-2.5 py-1 rounded-md bg-secondary/50 hover:bg-secondary text-muted-foreground hover:text-foreground border border-border/40 transition-colors"
+                onClick={() => handleUrlChange('https://allbirds.com')}
+                disabled={isCrawling}
+              >
+                Allbirds Store (Nhiều Collection)
+              </button>
+              <button
+                type="button"
+                className="px-2.5 py-1 rounded-md bg-secondary/50 hover:bg-secondary text-muted-foreground hover:text-foreground border border-border/40 transition-colors"
+                onClick={() => handleUrlChange('https://gymshark.com')}
+                disabled={isCrawling}
+              >
+                Gymshark Store
+              </button>
+              <button
+                type="button"
+                className="px-2.5 py-1 rounded-md bg-secondary/50 hover:bg-secondary text-muted-foreground hover:text-foreground border border-border/40 transition-colors"
+                onClick={() => handleUrlChange('https://shop.fender.com/collections/electric-guitars')}
+                disabled={isCrawling}
+              >
+                Fender (Collection Guitars)
+              </button>
+            </div>
           </div>
 
           {/* Target Detection Banner */}
           {parsedUrl.isValid && (
-            <div className="detection-banner">
-              <div className="detection-tag">
-                <Package size={16} />
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between p-4 rounded-lg bg-sky-500/10 border border-sky-500/25 gap-3 text-sm">
+              <div className="flex items-center gap-2.5 text-sky-300 font-medium">
+                <Package className="h-4 w-4 shrink-0 text-sky-400" />
                 <span>
                   {parsedUrl.type === 'collection'
                     ? `Phát hiện URL Bộ sưu tập: "${collectionHandle || parsedUrl.collectionHandle}"`
@@ -729,18 +733,21 @@ CÁC BƯỚC IMPORT:
                 </span>
               </div>
 
-              <div className="detection-actions">
-                <button
+              <div className="flex items-center gap-2">
+                <Button
                   type="button"
-                  className={`btn-pill-toggle ${collectionMode === 'all' ? 'active' : ''}`}
+                  size="sm"
+                  variant={collectionMode === 'all' ? 'default' : 'outline'}
                   onClick={() => setCollectionMode('all')}
                   disabled={isCrawling}
+                  className="rounded-full text-xs h-7 px-3"
                 >
                   Tải Toàn Bộ Store
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
-                  className={`btn-pill-toggle ${collectionMode === 'custom' ? 'active' : ''}`}
+                  size="sm"
+                  variant={collectionMode === 'custom' ? 'default' : 'outline'}
                   onClick={() => {
                     setCollectionMode('custom');
                     if (discoveredCollections.length === 0) {
@@ -748,28 +755,31 @@ CÁC BƯỚC IMPORT:
                     }
                   }}
                   disabled={isCrawling}
+                  className="rounded-full text-xs h-7 px-3"
                 >
-                  Tùy Chọn Tải Theo Collection {discoveredCollections.length > 0 && `(${selectedCollectionHandles.length}/${discoveredCollections.length})`}
-                </button>
+                  Tải Theo Collection {discoveredCollections.length > 0 && `(${selectedCollectionHandles.length}/${discoveredCollections.length})`}
+                </Button>
               </div>
             </div>
           )}
 
-          {/* Collection Selector Panel (When Collections are discovered or Custom mode chosen) */}
+          {/* Collection Selector Panel */}
           {(discoveredCollections.length > 0 || collectionMode === 'custom') && (
-            <div className="collection-panel">
-              <div className="collection-panel-header">
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Layers size={18} color="#a855f7" />
-                  <span style={{ fontWeight: 700, fontSize: '14px', color: '#fff' }}>
-                    Tùy chọn tải theo Collections ({discoveredCollections.length} bộ sưu tập)
-                  </span>
+            <div className="p-4 md:p-5 rounded-lg border border-border/80 bg-secondary/20 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-sm font-bold text-foreground">
+                  <Layers className="h-4 w-4 text-purple-400" />
+                  <span>Bộ sưu tập ({discoveredCollections.length} collections tìm thấy)</span>
                 </div>
 
-                <div className="collection-mode-selector">
+                <div className="inline-flex rounded-lg border border-border/60 bg-background/50 p-1 text-xs">
                   <button
                     type="button"
-                    className={`collection-mode-btn ${collectionMode === 'all' ? 'active' : ''}`}
+                    className={`px-3 py-1 rounded-md font-medium transition-colors ${
+                      collectionMode === 'all'
+                        ? 'bg-primary text-primary-foreground shadow-sm'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
                     onClick={() => setCollectionMode('all')}
                     disabled={isCrawling}
                   >
@@ -777,70 +787,77 @@ CÁC BƯỚC IMPORT:
                   </button>
                   <button
                     type="button"
-                    className={`collection-mode-btn ${collectionMode === 'custom' ? 'active' : ''}`}
+                    className={`px-3 py-1 rounded-md font-medium transition-colors ${
+                      collectionMode === 'custom'
+                        ? 'bg-primary text-primary-foreground shadow-sm'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
                     onClick={() => setCollectionMode('custom')}
                     disabled={isCrawling}
                   >
-                    Chỉ các Collection đã chọn ({selectedCollectionHandles.length})
+                    Chỉ Collection đã chọn ({selectedCollectionHandles.length})
                   </button>
                 </div>
               </div>
 
               {collectionMode === 'custom' && (
-                <>
-                  <div className="collection-actions-bar">
-                    <div style={{ position: 'relative', flex: 1, minWidth: '220px' }}>
-                      <div className="input-icon-prefix" style={{ left: '10px' }}>
-                        <Search size={14} />
-                      </div>
-                      <input
+                <div className="space-y-3 pt-1">
+                  <div className="flex flex-col sm:flex-row gap-2.5">
+                    <div className="relative flex-1">
+                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                      <Input
                         type="text"
-                        className="collection-search-input"
                         placeholder="Tìm lọc bộ sưu tập theo tên..."
                         value={collectionSearchQuery}
                         onChange={(e) => setCollectionSearchQuery(e.target.value)}
+                        className="pl-9 h-9 text-xs bg-background/60"
                       />
                     </div>
 
-                    <div style={{ display: 'flex', gap: '8px' }}>
-                      <button
+                    <div className="flex gap-2">
+                      <Button
                         type="button"
-                        className="btn-secondary"
-                        style={{ padding: '6px 12px', fontSize: '12px' }}
+                        variant="outline"
+                        size="sm"
                         onClick={handleSelectAllCollections}
                         disabled={isCrawling}
+                        className="text-xs h-9 gap-1.5"
                       >
-                        <CheckSquare size={14} />
+                        <CheckSquare className="h-3.5 w-3.5" />
                         <span>Chọn tất cả ({discoveredCollections.length})</span>
-                      </button>
-                      <button
+                      </Button>
+                      <Button
                         type="button"
-                        className="btn-secondary"
-                        style={{ padding: '6px 12px', fontSize: '12px' }}
+                        variant="outline"
+                        size="sm"
                         onClick={handleDeselectAllCollections}
                         disabled={isCrawling}
+                        className="text-xs h-9 gap-1.5"
                       >
-                        <SquareDashed size={14} />
+                        <SquareDashed className="h-3.5 w-3.5" />
                         <span>Bỏ chọn</span>
-                      </button>
+                      </Button>
                     </div>
                   </div>
 
-                  {/* Collections Checkboxes Grid */}
-                  <div className="collection-grid">
+                  {/* Collections Grid */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-80 overflow-y-auto pr-1">
                     {filteredDiscoveredCollections.map((col) => {
                       const isSelected = selectedCollectionHandles.includes(col.handle);
                       return (
                         <div
                           key={col.handle}
-                          className={`collection-card ${isSelected ? 'selected' : ''}`}
                           onClick={() => !isCrawling && handleToggleCollection(col.handle)}
+                          className={`flex items-center gap-3 p-3 rounded-lg border transition-all cursor-pointer select-none text-left ${
+                            isSelected
+                              ? 'bg-primary/10 border-primary/50 shadow-sm shadow-primary/10'
+                              : 'bg-card/50 border-border/40 hover:bg-card hover:border-border/80'
+                          }`}
                         >
-                          <input
-                            type="checkbox"
+                          <Checkbox
                             checked={isSelected}
-                            onChange={() => {}} // handled by parent div
-                            style={{ cursor: 'pointer', accentColor: 'var(--accent-primary)' }}
+                            onCheckedChange={() => {}}
+                            className="pointer-events-none"
                           />
 
                           {col.image?.src ? (
@@ -848,61 +865,60 @@ CÁC BƯỚC IMPORT:
                             <img
                               src={col.image.src}
                               alt={col.title}
-                              className="collection-thumb"
+                              className="h-10 w-10 rounded-md object-cover bg-secondary shrink-0"
                               loading="lazy"
                             />
                           ) : (
-                            <div
-                              className="collection-thumb"
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                fontSize: '10px',
-                                color: 'var(--text-muted)',
-                              }}
-                            >
+                            <div className="h-10 w-10 rounded-md bg-secondary/80 flex items-center justify-center text-xs text-muted-foreground shrink-0">
                               📁
                             </div>
                           )}
 
-                          <div className="collection-info">
-                            <div className="collection-title">{col.title}</div>
-                            <div className="collection-handle">/collections/{col.handle}</div>
+                          <div className="flex-1 min-w-0">
+                            <div className="text-xs font-semibold text-foreground truncate">
+                              {col.title}
+                            </div>
+                            <div className="text-[11px] text-muted-foreground font-mono truncate">
+                              /collections/{col.handle}
+                            </div>
                           </div>
 
                           {col.products_count != null && (
-                            <span className="collection-count-badge">
+                            <Badge variant="info" className="text-[10px] shrink-0 font-bold px-1.5 py-0.5">
                               {col.products_count} sp
-                            </span>
+                            </Badge>
                           )}
                         </div>
                       );
                     })}
                   </div>
-                </>
+                </div>
               )}
             </div>
           )}
 
-          {/* Advanced Settings Accordion */}
-          <div>
-            <button
+          {/* Advanced Settings Drawer */}
+          <div className="pt-1">
+            <Button
               type="button"
-              className="collapsible-trigger"
+              variant="ghost"
+              size="sm"
               onClick={() => setIsAdvancedOpen(!isAdvancedOpen)}
+              className="gap-2 text-xs font-semibold text-muted-foreground hover:text-foreground p-0 h-auto"
             >
-              <Settings size={16} />
+              <SlidersHorizontal className="h-4 w-4 text-primary" />
               <span>Cài đặt nâng cao (Cột Collection trong CSV, số lượng, giá bán, tag...)</span>
-              {isAdvancedOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-            </button>
+              {isAdvancedOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+            </Button>
 
             {isAdvancedOpen && (
-              <div className="advanced-options-grid">
-                <div className="form-group">
-                  <label className="form-label">Giới hạn số sản phẩm</label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 p-5 mt-3 rounded-lg border border-border/60 bg-secondary/20">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                    Giới hạn số sản phẩm
+                  </label>
                   <select
-                    className="form-select"
+                    className="w-full h-9 rounded-md border border-input bg-background/80 px-3 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
                     value={maxProductsLimit}
                     onChange={(e) =>
                       setMaxProductsLimit(e.target.value === 'all' ? 'all' : parseInt(e.target.value, 10))
@@ -918,28 +934,32 @@ CÁC BƯỚC IMPORT:
                   </select>
                 </div>
 
-                <div className="form-group">
-                  <label className="form-label">Trạng thái khi Import vào Shopify</label>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                    Trạng thái khi Import
+                  </label>
                   <select
-                    className="form-select"
+                    className="w-full h-9 rounded-md border border-input bg-background/80 px-3 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
                     value={exportConfig.status}
                     onChange={(e) =>
                       setExportConfig({ ...exportConfig, status: e.target.value as 'active' | 'draft' | 'original' })
                     }
                   >
-                    <option value="active">Active (Khả dụng & hiển thị ngay)</option>
-                    <option value="draft">Draft (Bản nháp để duyệt trước)</option>
-                    <option value="original">Giữ nguyên như store gốc</option>
+                    <option value="active">Active (Khả dụng & bán ngay)</option>
+                    <option value="draft">Draft (Bản nháp kiểm duyệt)</option>
+                    <option value="original">Giữ nguyên gốc</option>
                   </select>
                 </div>
 
-                <div className="form-group">
-                  <label className="form-label">Hệ số giá (Price Markup)</label>
-                  <input
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                    Hệ số giá (Price Markup)
+                  </label>
+                  <Input
                     type="number"
                     step="0.05"
                     min="0.1"
-                    className="form-input"
+                    className="h-9 text-xs"
                     value={exportConfig.priceMultiplier}
                     onChange={(e) =>
                       setExportConfig({ ...exportConfig, priceMultiplier: parseFloat(e.target.value) || 1.0 })
@@ -948,33 +968,39 @@ CÁC BƯỚC IMPORT:
                   />
                 </div>
 
-                <div className="form-group">
-                  <label className="form-label">Thêm Tag tùy chỉnh</label>
-                  <input
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                    Thêm Tag tùy chỉnh
+                  </label>
+                  <Input
                     type="text"
-                    className="form-input"
+                    className="h-9 text-xs"
                     value={exportConfig.customTag}
                     onChange={(e) => setExportConfig({ ...exportConfig, customTag: e.target.value })}
                     placeholder="VD: imported-2026, dropship"
                   />
                 </div>
 
-                <div className="form-group">
-                  <label className="form-label">Ghi đè Vendor (Nhà cung cấp)</label>
-                  <input
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                    Ghi đè Vendor
+                  </label>
+                  <Input
                     type="text"
-                    className="form-input"
+                    className="h-9 text-xs"
                     value={exportConfig.vendorOverride}
                     onChange={(e) => setExportConfig({ ...exportConfig, vendorOverride: e.target.value })}
-                    placeholder="Để trống để giữ nguyên vendor gốc"
+                    placeholder="Để trống để giữ vendor gốc"
                   />
                 </div>
 
-                <div className="form-group">
-                  <label className="form-label">Tồn kho mặc định (Inventory Qty)</label>
-                  <input
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                    Tồn kho mặc định (Qty)
+                  </label>
+                  <Input
                     type="number"
-                    className="form-input"
+                    className="h-9 text-xs"
                     value={exportConfig.defaultInventoryQty}
                     onChange={(e) =>
                       setExportConfig({ ...exportConfig, defaultInventoryQty: parseInt(e.target.value, 10) || 100 })
@@ -983,55 +1009,52 @@ CÁC BƯỚC IMPORT:
                   />
                 </div>
 
-                <div className="form-group">
-                  <label className="form-label">Tốc độ yêu cầu (Độ trễ)</label>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                    Độ trễ mỗi trang (Delay)
+                  </label>
                   <select
-                    className="form-select"
+                    className="w-full h-9 rounded-md border border-input bg-background/80 px-3 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
                     value={requestDelay}
                     onChange={(e) => setRequestDelay(parseInt(e.target.value, 10))}
                     disabled={isCrawling}
                   >
                     <option value="200">200ms (Nhanh)</option>
                     <option value="400">400ms (An toàn - khuyên dùng)</option>
-                    <option value="800">800ms (Tránh Rate Limit triệt để)</option>
+                    <option value="800">800ms (Tránh Rate Limit)</option>
                   </select>
                 </div>
 
-                {/* Important checkboxes requested by user */}
-                <div className="form-group" style={{ gridColumn: 'span 2' }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '13px', fontWeight: 600, color: '#38bdf8' }}>
-                    <input
-                      type="checkbox"
+                <div className="sm:col-span-2 lg:col-span-4 pt-2 space-y-2.5 border-t border-border/40">
+                  <label className="flex items-center gap-2.5 text-xs font-semibold text-sky-400 cursor-pointer">
+                    <Checkbox
                       checked={exportConfig.includeCollectionColumn}
-                      onChange={(e) => setExportConfig({ ...exportConfig, includeCollectionColumn: e.target.checked })}
+                      onCheckedChange={(c) => setExportConfig({ ...exportConfig, includeCollectionColumn: !!c })}
                     />
                     <span>Mặc định thêm cột &quot;Collection&quot; trong file CSV để tự động thêm bộ sưu tập khi import</span>
                   </label>
 
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '13px', marginTop: '6px' }}>
-                    <input
-                      type="checkbox"
+                  <label className="flex items-center gap-2.5 text-xs text-muted-foreground hover:text-foreground cursor-pointer">
+                    <Checkbox
                       checked={exportConfig.autoAddCollectionToTags}
-                      onChange={(e) => setExportConfig({ ...exportConfig, autoAddCollectionToTags: e.target.checked })}
+                      onCheckedChange={(c) => setExportConfig({ ...exportConfig, autoAddCollectionToTags: !!c })}
                     />
-                    <span>Tự động thêm tên Collection vào trường Tags sản phẩm (cho Shopify Automated Smart Collections)</span>
+                    <span>Tự động thêm tên Collection vào trường Tags sản phẩm (cho Shopify Smart Collections)</span>
                   </label>
 
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '13px', marginTop: '6px' }}>
-                    <input
-                      type="checkbox"
+                  <label className="flex items-center gap-2.5 text-xs text-muted-foreground hover:text-foreground cursor-pointer">
+                    <Checkbox
                       checked={fetchCollectionsAlso}
-                      onChange={(e) => setFetchCollectionsAlso(e.target.checked)}
+                      onCheckedChange={(c) => setFetchCollectionsAlso(!!c)}
                       disabled={isCrawling}
                     />
                     <span>Tải danh sách Collections khi cào toàn bộ store</span>
                   </label>
 
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '13px', marginTop: '6px' }}>
-                    <input
-                      type="checkbox"
+                  <label className="flex items-center gap-2.5 text-xs text-muted-foreground hover:text-foreground cursor-pointer">
+                    <Checkbox
                       checked={exportConfig.includeImages}
-                      onChange={(e) => setExportConfig({ ...exportConfig, includeImages: e.target.checked })}
+                      onCheckedChange={(c) => setExportConfig({ ...exportConfig, includeImages: !!c })}
                     />
                     <span>Kèm đường dẫn tất cả ảnh sản phẩm</span>
                   </label>
@@ -1041,257 +1064,263 @@ CÁC BƯỚC IMPORT:
           </div>
 
           {/* Action Buttons */}
-          <div className="action-buttons-row">
+          <div className="flex flex-wrap items-center gap-3 pt-2">
             {!isCrawling ? (
-              <button
+              <Button
                 type="button"
-                className="btn-primary"
+                variant="gradient"
+                size="lg"
                 onClick={handleStartCrawl}
                 disabled={!parsedUrl.isValid}
+                className="gap-2 h-12 px-7 text-sm font-bold shadow-lg shadow-indigo-500/20"
               >
-                <Play size={18} fill="currentColor" />
+                <Play className="h-4 w-4 fill-current" />
                 <span>
                   {collectionMode === 'custom'
                     ? `Bắt đầu cào ${selectedCollectionHandles.length} Collection đã chọn`
                     : 'Bắt đầu cào Toàn Bộ Store'}
                 </span>
-              </button>
+              </Button>
             ) : (
-              <button type="button" className="btn-danger" onClick={handleStopCrawl}>
-                <Square size={16} fill="currentColor" />
+              <Button
+                type="button"
+                variant="destructive"
+                size="lg"
+                onClick={handleStopCrawl}
+                className="gap-2 h-12 px-7 text-sm font-bold shadow-lg shadow-destructive/20"
+              >
+                <Square className="h-4 w-4 fill-current" />
                 <span>Dừng cào dữ liệu</span>
-              </button>
+              </Button>
             )}
 
             {products.length > 0 && !isCrawling && (
-              <button
+              <Button
                 type="button"
-                className="btn-secondary"
+                variant="outline"
+                size="lg"
                 onClick={() => {
                   setProducts([]);
                   setLogs([]);
                   setProgressStatus('');
                   setCurrentCollectionProgress('');
                 }}
+                className="h-12 border-border/70"
               >
                 Xóa dữ liệu cũ
-              </button>
+              </Button>
             )}
           </div>
-        </div>
 
-        {/* Live Progress Bar */}
-        {(isCrawling || progressStatus) && (
-          <div className="progress-card">
-            <div className="progress-header">
-              <span style={{ fontWeight: 600, color: '#f8fafc' }}>{progressStatus}</span>
-              <span style={{ color: 'var(--text-accent)', fontFamily: 'var(--font-mono)' }}>
-                {currentCollectionProgress ? currentCollectionProgress : currentPage > 0 ? `Trang: ${currentPage}` : ''}
-              </span>
+          {/* Progress bar */}
+          {(isCrawling || progressStatus) && (
+            <div className="p-4 rounded-lg bg-secondary/30 border border-border/60 space-y-2.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-foreground">{progressStatus}</span>
+                <span className="font-mono text-primary font-bold">
+                  {currentCollectionProgress ? currentCollectionProgress : currentPage > 0 ? `Trang: ${currentPage}` : ''}
+                </span>
+              </div>
+              <Progress value={isCrawling ? 60 : 100} className="h-2" />
             </div>
-            <div className="progress-bar-bg">
-              {isCrawling ? (
-                <div className="progress-bar-indeterminate" />
-              ) : (
-                <div className="progress-bar-fill" style={{ width: '100%' }} />
-              )}
-            </div>
-          </div>
-        )}
-      </section>
+          )}
+        </CardContent>
+      </Card>
 
       {/* Stats Cards */}
-      <section className="stats-grid">
-        <div className="stat-card">
-          <div className="stat-icon">
-            <Package size={28} />
-          </div>
-          <span className="stat-label">Tổng sản phẩm</span>
-          <span className="stat-value">{products.length.toLocaleString('vi-VN')}</span>
-          <span className="stat-hint">Sản phẩm độc nhất</span>
-        </div>
+      <section className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <Card className="border-border/60 bg-card/60">
+          <CardContent className="p-5 flex items-center justify-between">
+            <div>
+              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Tổng sản phẩm</p>
+              <h3 className="text-2xl md:text-3xl font-extrabold text-foreground mt-1">
+                {products.length.toLocaleString('vi-VN')}
+              </h3>
+              <p className="text-[11px] text-muted-foreground mt-0.5">Sản phẩm độc nhất</p>
+            </div>
+            <div className="p-3 rounded-lg bg-primary/10 text-primary">
+              <Package className="h-6 w-6" />
+            </div>
+          </CardContent>
+        </Card>
 
-        <div className="stat-card">
-          <div className="stat-icon">
-            <Layers size={28} />
-          </div>
-          <span className="stat-label">Tổng biến thể (Variants)</span>
-          <span className="stat-value">{totalVariants.toLocaleString('vi-VN')}</span>
-          <span className="stat-hint">Size, màu, SKU...</span>
-        </div>
+        <Card className="border-border/60 bg-card/60">
+          <CardContent className="p-5 flex items-center justify-between">
+            <div>
+              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Tổng biến thể</p>
+              <h3 className="text-2xl md:text-3xl font-extrabold text-foreground mt-1">
+                {totalVariants.toLocaleString('vi-VN')}
+              </h3>
+              <p className="text-[11px] text-muted-foreground mt-0.5">Size, màu sắc, SKU</p>
+            </div>
+            <div className="p-3 rounded-lg bg-purple-500/10 text-purple-400">
+              <Layers className="h-6 w-6" />
+            </div>
+          </CardContent>
+        </Card>
 
-        <div className="stat-card">
-          <div className="stat-icon">
-            <ExternalLink size={28} />
-          </div>
-          <span className="stat-label">Tổng ảnh sản phẩm</span>
-          <span className="stat-value">{totalImages.toLocaleString('vi-VN')}</span>
-          <span className="stat-hint">Link ảnh gốc HD</span>
-        </div>
+        <Card className="border-border/60 bg-card/60">
+          <CardContent className="p-5 flex items-center justify-between">
+            <div>
+              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Tổng ảnh sản phẩm</p>
+              <h3 className="text-2xl md:text-3xl font-extrabold text-foreground mt-1">
+                {totalImages.toLocaleString('vi-VN')}
+              </h3>
+              <p className="text-[11px] text-muted-foreground mt-0.5">Link ảnh gốc HD</p>
+            </div>
+            <div className="p-3 rounded-lg bg-sky-500/10 text-sky-400">
+              <ExternalLink className="h-6 w-6" />
+            </div>
+          </CardContent>
+        </Card>
 
-        <div className="stat-card">
-          <div className="stat-icon">
-            <FolderArchive size={28} />
-          </div>
-          <span className="stat-label">Bộ sưu tập (Collections)</span>
-          <span className="stat-value">{discoveredCollections.length.toLocaleString('vi-VN')}</span>
-          <span className="stat-hint">Đã chọn: {selectedCollectionHandles.length}</span>
-        </div>
+        <Card className="border-border/60 bg-card/60">
+          <CardContent className="p-5 flex items-center justify-between">
+            <div>
+              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Collections</p>
+              <h3 className="text-2xl md:text-3xl font-extrabold text-foreground mt-1">
+                {discoveredCollections.length.toLocaleString('vi-VN')}
+              </h3>
+              <p className="text-[11px] text-muted-foreground mt-0.5">Đã chọn: {selectedCollectionHandles.length}</p>
+            </div>
+            <div className="p-3 rounded-lg bg-pink-500/10 text-pink-400">
+              <FolderArchive className="h-6 w-6" />
+            </div>
+          </CardContent>
+        </Card>
       </section>
 
       {/* Export Action Hub */}
       {products.length > 0 && (
-        <section className="export-panel">
-          <div className="export-panel-title">
-            <Download size={22} color="#10b981" />
-            <span>Khu vực tải file (Export Hub) — Đã bao gồm cột Collection mặc định</span>
-          </div>
-          <p className="export-panel-desc">
-            Dữ liệu đã chuẩn hóa xong! File CSV chứa sẵn cột <strong>Collection</strong> tương ứng cho mỗi sản phẩm để tự động thêm vào danh mục khi import vào Shopify.
-          </p>
+        <Card className="border-primary/40 bg-gradient-to-r from-indigo-950/30 via-purple-950/20 to-slate-900/60 shadow-xl">
+          <CardHeader className="pb-3">
+            <div className="flex items-center gap-2 text-emerald-400">
+              <Download className="h-5 w-5" />
+              <CardTitle className="text-lg font-bold text-foreground">
+                Khu vực tải file (Export Hub) — Có sẵn cột Collection mặc định
+              </CardTitle>
+            </div>
+            <CardDescription className="text-xs text-muted-foreground">
+              Dữ liệu đã chuẩn hóa xong! File CSV chứa sẵn cột <strong>Collection</strong> tương ứng cho mỗi sản phẩm để tự động gán vào danh mục khi import vào Shopify.
+            </CardDescription>
+          </CardHeader>
 
-          <div className="export-buttons-grid">
-            <button
-              type="button"
-              className="btn-export-shopify"
-              onClick={handleExportProductCsv}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <FileSpreadsheet size={18} />
-                <span>Tải CSV Sản Phẩm (Có Cột Collection)</span>
-              </div>
-              <span className="subtitle">
-                Đúng định dạng 100% — Nhập trực tiếp vào Shopify Admin
-              </span>
-            </button>
+          <CardContent className="pt-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <Button
+                type="button"
+                variant="success"
+                onClick={handleExportProductCsv}
+                className="h-auto p-4 flex flex-col items-start text-left shadow-lg shadow-emerald-900/20"
+              >
+                <div className="flex items-center gap-2 font-bold text-sm">
+                  <FileSpreadsheet className="h-4 w-4" />
+                  <span>Tải CSV Sản Phẩm</span>
+                </div>
+                <span className="text-[11px] opacity-90 font-normal mt-1">
+                  Có cột Collection — Chuẩn 100% Shopify Admin
+                </span>
+              </Button>
 
-            <button
-              type="button"
-              className="btn-export-item"
-              onClick={handleExportCollectionCsv}
-              disabled={discoveredCollections.length === 0 && collections.length === 0}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Layers size={18} color="#38bdf8" />
-                <span>Tải CSV Collections ({discoveredCollections.length || collections.length})</span>
-              </div>
-              <span className="subtitle">Danh sách bộ sưu tập, mô tả và banner</span>
-            </button>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={handleExportCollectionCsv}
+                disabled={discoveredCollections.length === 0 && collections.length === 0}
+                className="h-auto p-4 flex flex-col items-start text-left border border-border/70"
+              >
+                <div className="flex items-center gap-2 font-bold text-sm text-sky-400">
+                  <Layers className="h-4 w-4" />
+                  <span>Tải CSV Collections ({discoveredCollections.length || collections.length})</span>
+                </div>
+                <span className="text-[11px] text-muted-foreground font-normal mt-1">
+                  Danh mục, mô tả & banner
+                </span>
+              </Button>
 
-            <button
-              type="button"
-              className="btn-export-item"
-              onClick={handleExportMappingCsv}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <FolderArchive size={18} color="#a855f7" />
-                <span>Tải Mapping Sản phẩm - Collection</span>
-              </div>
-              <span className="subtitle">Bảng đối soát sản phẩm thuộc collection nào</span>
-            </button>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={handleExportZip}
+                className="h-auto p-4 flex flex-col items-start text-left border border-border/70"
+              >
+                <div className="flex items-center gap-2 font-bold text-sm text-amber-400">
+                  <FolderArchive className="h-4 w-4" />
+                  <span>Tải Trọn Bộ ZIP</span>
+                </div>
+                <span className="text-[11px] text-muted-foreground font-normal mt-1">
+                  Toàn bộ CSV + JSON + Hướng dẫn .txt
+                </span>
+              </Button>
 
-            <button
-              type="button"
-              className="btn-export-item"
-              onClick={handleExportZip}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <FolderArchive size={18} color="#f59e0b" />
-                <span>Tải Trọn Bộ ZIP (Tất cả file + Hướng dẫn)</span>
-              </div>
-              <span className="subtitle">Đóng gói toàn bộ CSV, JSON và tài liệu TXT</span>
-            </button>
-
-            <button
-              type="button"
-              className="btn-export-item"
-              onClick={handleExportRawJson}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <FileSpreadsheet size={18} color="#ec4899" />
-                <span>Tải Raw JSON</span>
-              </div>
-              <span className="subtitle">Dữ liệu thô dùng cho lập trình hoặc backup</span>
-            </button>
-          </div>
-        </section>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={handleExportRawJson}
+                className="h-auto p-4 flex flex-col items-start text-left border border-border/70"
+              >
+                <div className="flex items-center gap-2 font-bold text-sm text-pink-400">
+                  <FileSpreadsheet className="h-4 w-4" />
+                  <span>Tải Raw JSON</span>
+                </div>
+                <span className="text-[11px] text-muted-foreground font-normal mt-1">
+                  Dữ liệu JSON thô cho lập trình viên
+                </span>
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
       )}
 
-      {/* Tabs Navigation */}
-      <nav className="tabs-nav">
-        <button
-          type="button"
-          className={`tab-btn ${activeTab === 'products' ? 'active' : ''}`}
-          onClick={() => setActiveTab('products')}
-        >
-          Sản phẩm ({products.length})
-        </button>
-        <button
-          type="button"
-          className={`tab-btn ${activeTab === 'collections' ? 'active' : ''}`}
-          onClick={() => setActiveTab('collections')}
-        >
-          Bộ sưu tập ({discoveredCollections.length || collections.length})
-        </button>
-        <button
-          type="button"
-          className={`tab-btn ${activeTab === 'logs' ? 'active' : ''}`}
-          onClick={() => setActiveTab('logs')}
-        >
-          Nhật ký hoạt động ({logs.length})
-        </button>
-        <button
-          type="button"
-          className={`tab-btn ${activeTab === 'guide' ? 'active' : ''}`}
-          onClick={() => setActiveTab('guide')}
-        >
-          Hướng dẫn Import Shopify
-        </button>
-        <button
-          type="button"
-          className={`tab-btn ${activeTab === 'deploy' ? 'active' : ''}`}
-          onClick={() => setActiveTab('deploy')}
-        >
-          Hướng dẫn Deploy Vercel
-        </button>
-      </nav>
+      {/* Tabs Navigation & Content */}
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+        <TabsList className="w-full justify-start h-11 bg-card/60 border border-border/60 p-1 overflow-x-auto">
+          <TabsTrigger value="products" className="text-xs md:text-sm font-semibold">
+            Sản phẩm ({products.length})
+          </TabsTrigger>
+          <TabsTrigger value="collections" className="text-xs md:text-sm font-semibold">
+            Bộ sưu tập ({discoveredCollections.length || collections.length})
+          </TabsTrigger>
+          <TabsTrigger value="logs" className="text-xs md:text-sm font-semibold">
+            Nhật ký hoạt động ({logs.length})
+          </TabsTrigger>
+          <TabsTrigger value="guide" className="text-xs md:text-sm font-semibold">
+            Hướng dẫn Import Shopify
+          </TabsTrigger>
+          <TabsTrigger value="deploy" className="text-xs md:text-sm font-semibold">
+            Hướng dẫn Deploy Vercel
+          </TabsTrigger>
+        </TabsList>
 
-      {/* Tab: Products Preview */}
-      {activeTab === 'products' && (
-        <div>
+        {/* Tab 1: Products */}
+        <TabsContent value="products" className="space-y-4">
           {products.length === 0 ? (
-            <div className="glass-card" style={{ textAlign: 'center', padding: '48px 20px' }}>
-              <Package size={48} color="var(--text-muted)" style={{ margin: '0 auto 16px' }} />
-              <h3 style={{ fontSize: '1.2rem', marginBottom: '8px' }}>Chưa có sản phẩm nào được tải</h3>
-              <p style={{ color: 'var(--text-secondary)', maxWidth: '480px', margin: '0 auto' }}>
-                Nhập link website store, nhấn &quot;Quét danh sách Collections&quot; để chọn danh mục hoặc bấm &quot;Bắt đầu cào Toàn Bộ Store&quot;.
+            <Card className="border-dashed border-border/60 p-12 text-center bg-card/30">
+              <Package className="h-12 w-12 text-muted-foreground mx-auto mb-3 opacity-50" />
+              <h3 className="text-base font-semibold text-foreground">Chưa có sản phẩm nào được tải</h3>
+              <p className="text-xs text-muted-foreground mt-1 max-w-md mx-auto">
+                Nhập link store bên trên, bấm &quot;Quét danh sách Collections&quot; hoặc &quot;Bắt đầu cào Toàn Bộ Store&quot;.
               </p>
-            </div>
+            </Card>
           ) : (
-            <div>
-              {/* Filter bar */}
-              <div className="table-filter-bar">
-                <div className="search-box">
-                  <div className="input-box-wrapper">
-                    <div className="input-icon-prefix">
-                      <Search size={16} />
-                    </div>
-                    <input
-                      type="text"
-                      className="main-input"
-                      style={{ padding: '10px 14px 10px 42px', fontSize: '13px' }}
-                      placeholder="Tìm theo tên, handle, collection, tags..."
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                    />
-                  </div>
+            <div className="space-y-4">
+              {/* Search & Vendor filter */}
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+                <div className="relative flex-1 w-full sm:max-w-md">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                  <Input
+                    type="text"
+                    placeholder="Tìm theo tên, handle, collection, tag..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="pl-9 h-9 text-xs"
+                  />
                 </div>
 
-                <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-                  <label style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>Nhà cung cấp:</label>
+                <div className="flex items-center gap-2 self-end sm:self-auto text-xs">
+                  <span className="text-muted-foreground font-medium">Nhà cung cấp:</span>
                   <select
-                    className="form-select"
-                    style={{ padding: '8px 12px', fontSize: '13px' }}
+                    className="h-9 rounded-md border border-input bg-background/80 px-2.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
                     value={selectedVendor}
                     onChange={(e) => setSelectedVendor(e.target.value)}
                   >
@@ -1305,315 +1334,308 @@ CÁC BƯỚC IMPORT:
                 </div>
               </div>
 
-              {/* Table */}
-              <div className="table-wrapper">
-                <table className="custom-table">
-                  <thead>
-                    <tr>
-                      <th style={{ width: '60px' }}>Ảnh</th>
-                      <th>Tên sản phẩm</th>
-                      <th>Handle</th>
-                      <th>Collection (Bộ sưu tập)</th>
-                      <th>Vendor</th>
-                      <th>Biến thể</th>
-                      <th>Giá bán</th>
-                      <th>Tags</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredProducts.slice(0, 150).map((prod) => {
-                      const firstImg = prod.images?.[0]?.src;
-                      const priceMin = prod.variants?.[0]?.price;
-                      return (
-                        <tr key={prod.id || prod.handle}>
-                          <td>
-                            {firstImg ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img
-                                src={firstImg}
-                                alt={prod.title}
-                                className="product-img-thumb"
-                                loading="lazy"
-                              />
-                            ) : (
-                              <div
-                                className="product-img-thumb"
-                                style={{
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  fontSize: '10px',
-                                  color: 'var(--text-muted)',
-                                }}
-                              >
-                                Không ảnh
+              {/* Data Table */}
+              <Card className="border-border/60 overflow-hidden">
+                <div className="max-h-[600px] overflow-auto">
+                  <Table>
+                    <TableHeader className="bg-secondary/60 sticky top-0 z-10 backdrop-blur-md">
+                      <TableRow>
+                        <TableHead className="w-[60px] text-xs">Ảnh</TableHead>
+                        <TableHead className="text-xs">Tên sản phẩm</TableHead>
+                        <TableHead className="text-xs">Handle</TableHead>
+                        <TableHead className="text-xs">Collection</TableHead>
+                        <TableHead className="text-xs">Vendor</TableHead>
+                        <TableHead className="text-xs">Biến thể</TableHead>
+                        <TableHead className="text-xs">Giá bán</TableHead>
+                        <TableHead className="text-xs">Tags</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {filteredProducts.slice(0, 150).map((prod) => {
+                        const firstImg = prod.images?.[0]?.src;
+                        const priceMin = prod.variants?.[0]?.price;
+                        return (
+                          <TableRow key={prod.id || prod.handle} className="hover:bg-muted/30">
+                            <TableCell className="p-3">
+                              {firstImg ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img
+                                  src={firstImg}
+                                  alt={prod.title}
+                                  className="h-10 w-10 rounded-md object-cover bg-secondary border border-border/40"
+                                  loading="lazy"
+                                />
+                              ) : (
+                                <div className="h-10 w-10 rounded-md bg-secondary/80 flex items-center justify-center text-[10px] text-muted-foreground">
+                                  No img
+                                </div>
+                              )}
+                            </TableCell>
+                            <TableCell className="font-semibold text-xs max-w-[280px]">
+                              <div className="truncate">{prod.title}</div>
+                            </TableCell>
+                            <TableCell className="font-mono text-[11px] text-muted-foreground">
+                              {prod.handle}
+                            </TableCell>
+                            <TableCell className="max-w-[200px]">
+                              <div className="flex flex-wrap gap-1">
+                                {prod.collections && prod.collections.length > 0 ? (
+                                  prod.collections.map((cName, cIdx) => (
+                                    <Badge key={cIdx} variant="purple" className="text-[10px] px-1.5 py-0 font-normal">
+                                      {cName}
+                                    </Badge>
+                                  ))
+                                ) : (
+                                  <span className="text-xs text-muted-foreground">-</span>
+                                )}
                               </div>
-                            )}
-                          </td>
-                          <td style={{ fontWeight: 600, maxWidth: '280px' }}>
-                            <div style={{ wordBreak: 'break-word' }}>{prod.title}</div>
-                          </td>
-                          <td style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', color: '#94a3b8' }}>
-                            {prod.handle}
-                          </td>
-                          <td style={{ maxWidth: '220px' }}>
-                            {prod.collections && prod.collections.length > 0 ? (
-                              prod.collections.map((colName, cIdx) => (
-                                <span key={cIdx} className="badge-collection">
-                                  {colName}
-                                </span>
-                              ))
-                            ) : (
-                              <span style={{ color: 'var(--text-muted)', fontSize: '12px' }}>Chưa gán</span>
-                            )}
-                          </td>
-                          <td>{prod.vendor || '-'}</td>
-                          <td>
-                            <span className="badge-pill badge-variant">
-                              {prod.variants?.length || 1} biến thể
-                            </span>
-                          </td>
-                          <td style={{ fontWeight: 700, color: '#34d399' }}>
-                            {priceMin ? `${priceMin}` : '-'}
-                          </td>
-                          <td style={{ maxWidth: '180px', fontSize: '12px', color: 'var(--text-muted)' }}>
-                            <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            </TableCell>
+                            <TableCell className="text-xs">{prod.vendor || '-'}</TableCell>
+                            <TableCell>
+                              <Badge variant="secondary" className="text-[10px] font-medium">
+                                {prod.variants?.length || 1} biến thể
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="font-bold text-xs text-emerald-400">
+                              {priceMin || '-'}
+                            </TableCell>
+                            <TableCell className="max-w-[160px] text-[11px] text-muted-foreground truncate">
                               {Array.isArray(prod.tags) ? prod.tags.join(', ') : prod.tags || '-'}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                </div>
+              </Card>
 
               {filteredProducts.length > 150 && (
-                <div style={{ textAlign: 'center', marginTop: '12px', color: 'var(--text-muted)', fontSize: '12px' }}>
-                  Hiển thị 150 sản phẩm đầu trong bản xem trước. Tải file CSV để xem đầy đủ {filteredProducts.length} sản phẩm.
-                </div>
+                <p className="text-center text-xs text-muted-foreground pt-1">
+                  Đang hiển thị 150 sản phẩm xem trước. Tải file CSV để xem đầy đủ {filteredProducts.length} sản phẩm.
+                </p>
               )}
             </div>
           )}
-        </div>
-      )}
+        </TabsContent>
 
-      {/* Tab: Collections Preview */}
-      {activeTab === 'collections' && (
-        <div>
+        {/* Tab 2: Collections */}
+        <TabsContent value="collections">
           {discoveredCollections.length === 0 && collections.length === 0 ? (
-            <div className="glass-card" style={{ textAlign: 'center', padding: '48px 20px' }}>
-              <Layers size={48} color="var(--text-muted)" style={{ margin: '0 auto 16px' }} />
-              <h3 style={{ fontSize: '1.2rem', marginBottom: '8px' }}>Chưa có bộ sưu tập nào</h3>
-              <p style={{ color: 'var(--text-secondary)', maxWidth: '480px', margin: '0 auto 16px' }}>
-                Bấm vào nút &quot;Quét danh sách Collections&quot; ở trên để khám phá tất cả các danh mục của cửa hàng.
+            <Card className="border-dashed border-border/60 p-12 text-center bg-card/30 space-y-3">
+              <Layers className="h-12 w-12 text-muted-foreground mx-auto opacity-50" />
+              <h3 className="text-base font-semibold text-foreground">Chưa có bộ sưu tập nào</h3>
+              <p className="text-xs text-muted-foreground max-w-md mx-auto">
+                Bấm nút &quot;Quét danh sách Collections&quot; ở khung nhập bên trên để tìm tất cả danh mục của store.
               </p>
-              <button
+              <Button
                 type="button"
-                className="btn-secondary"
+                variant="secondary"
+                size="sm"
                 onClick={handleScanCollections}
                 disabled={!parsedUrl.isValid || isScanningCollections}
+                className="mt-2 text-xs"
               >
                 Quét Collections ngay
-              </button>
-            </div>
+              </Button>
+            </Card>
           ) : (
-            <div className="table-wrapper">
-              <table className="custom-table">
-                <thead>
-                  <tr>
-                    <th style={{ width: '60px' }}>Ảnh</th>
-                    <th>Tên Bộ sưu tập</th>
-                    <th>Handle</th>
-                    <th>Số sản phẩm</th>
-                    <th>Thứ tự sắp xếp</th>
-                    <th>Trạng thái chọn tải</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(discoveredCollections.length > 0 ? discoveredCollections : collections).map((c) => {
-                    const isSelected = selectedCollectionHandles.includes(c.handle);
-                    return (
-                      <tr key={c.id || c.handle}>
-                        <td>
-                          {c.image?.src ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={c.image.src}
-                              alt={c.title}
-                              className="product-img-thumb"
-                              loading="lazy"
-                            />
-                          ) : (
-                            <div
-                              className="product-img-thumb"
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                fontSize: '10px',
-                                color: 'var(--text-muted)',
-                              }}
+            <Card className="border-border/60 overflow-hidden">
+              <div className="max-h-[600px] overflow-auto">
+                <Table>
+                  <TableHeader className="bg-secondary/60 sticky top-0 z-10 backdrop-blur-md">
+                    <TableRow>
+                      <TableHead className="w-[60px] text-xs">Ảnh</TableHead>
+                      <TableHead className="text-xs">Tên Bộ sưu tập</TableHead>
+                      <TableHead className="text-xs">Handle</TableHead>
+                      <TableHead className="text-xs">Số sản phẩm</TableHead>
+                      <TableHead className="text-xs">Sắp xếp</TableHead>
+                      <TableHead className="text-xs">Trạng thái tải</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {(discoveredCollections.length > 0 ? discoveredCollections : collections).map((col) => {
+                      const isSelected = selectedCollectionHandles.includes(col.handle);
+                      return (
+                        <TableRow key={col.id || col.handle} className="hover:bg-muted/30">
+                          <TableCell className="p-3">
+                            {col.image?.src ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={col.image.src}
+                                alt={col.title}
+                                className="h-10 w-10 rounded-md object-cover bg-secondary border border-border/40"
+                                loading="lazy"
+                              />
+                            ) : (
+                              <div className="h-10 w-10 rounded-md bg-secondary/80 flex items-center justify-center text-[10px] text-muted-foreground">
+                                📁
+                              </div>
+                            )}
+                          </TableCell>
+                          <TableCell className="font-semibold text-xs text-foreground">
+                            {col.title}
+                          </TableCell>
+                          <TableCell className="font-mono text-[11px] text-sky-400">
+                            /collections/{col.handle}
+                          </TableCell>
+                          <TableCell className="text-xs">{col.products_count ?? '-'}</TableCell>
+                          <TableCell className="text-xs text-muted-foreground">{col.sort_order || 'best-selling'}</TableCell>
+                          <TableCell>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant={isSelected ? 'default' : 'outline'}
+                              onClick={() => handleToggleCollection(col.handle)}
+                              className="h-7 text-xs rounded-full px-3"
                             >
-                              Không ảnh
-                            </div>
-                          )}
-                        </td>
-                        <td style={{ fontWeight: 600 }}>{c.title}</td>
-                        <td style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', color: '#38bdf8' }}>
-                          {c.handle}
-                        </td>
-                        <td>{c.products_count != null ? c.products_count : '-'}</td>
-                        <td>{c.sort_order || 'best-selling'}</td>
-                        <td>
-                          <button
-                            type="button"
-                            className={`btn-pill-toggle ${isSelected ? 'active' : ''}`}
-                            onClick={() => handleToggleCollection(c.handle)}
-                          >
-                            {isSelected ? '✓ Đã chọn tải' : '+ Thêm vào tải'}
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Tab: Logs */}
-      {activeTab === 'logs' && (
-        <div className="logs-box">
-          {logs.length === 0 ? (
-            <div style={{ color: 'var(--text-muted)' }}>Chưa có hoạt động nào được ghi lại...</div>
-          ) : (
-            logs.map((log, idx) => (
-              <div key={idx} className="log-line">
-                <span>{log}</span>
+                              {isSelected ? '✓ Đã chọn tải' : '+ Thêm vào tải'}
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
               </div>
-            ))
+            </Card>
           )}
-        </div>
-      )}
+        </TabsContent>
 
-      {/* Tab: Shopify Import Guide */}
-      {activeTab === 'guide' && (
-        <div className="guide-card">
-          <h3 style={{ fontSize: '1.3rem', fontWeight: 700, marginBottom: '20px', display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <HelpCircle size={22} color="#10b981" />
-            <span>Quy trình Import file CSV vào Shopify & Tự động nhận diện Collection</span>
-          </h3>
+        {/* Tab 3: Logs */}
+        <TabsContent value="logs">
+          <Card className="border-border/60 bg-black/60 p-4 font-mono text-xs text-indigo-300 max-h-96 overflow-y-auto space-y-1.5 leading-relaxed">
+            {logs.length === 0 ? (
+              <span className="text-muted-foreground">Chưa có hoạt động nào được ghi lại...</span>
+            ) : (
+              logs.map((log, idx) => (
+                <div key={idx} className="flex gap-2">
+                  <span>{log}</span>
+                </div>
+              ))
+            )}
+          </Card>
+        </TabsContent>
 
-          <div className="guide-step">
-            <div className="step-number">1</div>
-            <div className="step-content">
-              <h4>File CSV đã tự động gắn cột Collection</h4>
-              <p>
-                File CSV tải từ công cụ này đã được tích hợp sẵn cột <strong>Collection</strong> tương ứng cho từng sản phẩm. Đồng thời bạn cũng có thể bật tính năng tự động gán tên Collection vào cột <strong>Tags</strong> để Shopify Smart Collection tự động nhóm sản phẩm vào danh mục tương ứng.
-              </p>
+        {/* Tab 4: Guide */}
+        <TabsContent value="guide">
+          <Card className="border-border/60 p-6 space-y-6">
+            <div className="flex items-center gap-2 text-emerald-400 font-bold text-lg">
+              <HelpCircle className="h-5 w-5" />
+              <span>Quy trình Import file CSV vào Shopify & Tự động gán Collection</span>
             </div>
-          </div>
 
-          <div className="guide-step">
-            <div className="step-number">2</div>
-            <div className="step-content">
-              <h4>Mở trang quản trị Shopify (Shopify Admin)</h4>
-              <p>
-                Đăng nhập vào trang quản trị Shopify của bạn: <code className="code-snippet" style={{ display: 'inline', padding: '2px 8px' }}>https://admin.shopify.com/store/ten-store-cua-ban</code>
-              </p>
+            <div className="space-y-4 text-sm">
+              <div className="flex gap-4">
+                <div className="h-7 w-7 rounded-full bg-primary/20 text-primary font-bold flex items-center justify-center shrink-0 text-xs">
+                  1
+                </div>
+                <div>
+                  <h4 className="font-semibold text-foreground">File CSV đã được gán sẵn cột Collection</h4>
+                  <p className="text-muted-foreground text-xs mt-0.5">
+                    File CSV tải về đã bao gồm cột <strong>Collection</strong> tương ứng cho mỗi sản phẩm. Đồng thời bạn cũng có thể tick chọn <em>&quot;Tự động thêm tên Collection vào Tags&quot;</em> trong Cài đặt nâng cao để các Smart Collection của Shopify tự động gom nhóm sản phẩm.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex gap-4">
+                <div className="h-7 w-7 rounded-full bg-primary/20 text-primary font-bold flex items-center justify-center shrink-0 text-xs">
+                  2
+                </div>
+                <div>
+                  <h4 className="font-semibold text-foreground">Đăng nhập vào Shopify Admin</h4>
+                  <p className="text-muted-foreground text-xs mt-0.5">
+                    Truy cập trang quản trị cửa hàng: <code className="bg-secondary px-2 py-0.5 rounded text-sky-400 font-mono text-[11px]">https://admin.shopify.com/store/ten-store-cua-ban</code>
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex gap-4">
+                <div className="h-7 w-7 rounded-full bg-primary/20 text-primary font-bold flex items-center justify-center shrink-0 text-xs">
+                  3
+                </div>
+                <div>
+                  <h4 className="font-semibold text-foreground">Mục Products & Nhấn Import</h4>
+                  <p className="text-muted-foreground text-xs mt-0.5">
+                    Vào menu bên trái chọn <strong>Products</strong> &rarr; Nhìn lên góc trên bên phải, nhấn nút <strong>Import</strong>.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex gap-4">
+                <div className="h-7 w-7 rounded-full bg-primary/20 text-primary font-bold flex items-center justify-center shrink-0 text-xs">
+                  4
+                </div>
+                <div>
+                  <h4 className="font-semibold text-foreground">Tải file và hoàn tất</h4>
+                  <p className="text-muted-foreground text-xs mt-0.5">
+                    Chọn file CSV vừa tải về &rarr; Nhấn <strong>Upload and preview</strong> &rarr; Kiểm tra thông tin mẫu &rarr; Nhấn <strong>Import products</strong>. Hệ thống Shopify sẽ tự động tải các hình ảnh từ CDN gốc và lưu trực tiếp vào cửa hàng của bạn.
+                  </p>
+                </div>
+              </div>
             </div>
-          </div>
+          </Card>
+        </TabsContent>
 
-          <div className="guide-step">
-            <div className="step-number">3</div>
-            <div className="step-content">
-              <h4>Truy cập mục Products (Sản phẩm) & Nhấn Import</h4>
-              <p>
-                Ở menu bên trái, nhấp vào <strong>Products</strong> &rarr; Nhìn lên góc trên bên phải màn hình, nhấp vào nút <strong>Import</strong> (Nhập).
-              </p>
+        {/* Tab 5: Deploy */}
+        <TabsContent value="deploy">
+          <Card className="border-border/60 p-6 space-y-6">
+            <div className="flex items-center gap-2 text-primary font-bold text-lg">
+              <Rocket className="h-5 w-5" />
+              <span>Hướng dẫn Deploy ứng dụng lên Vercel trong 1 phút</span>
             </div>
-          </div>
 
-          <div className="guide-step">
-            <div className="step-number">4</div>
-            <div className="step-content">
-              <h4>Chọn file và hoàn tất Import</h4>
-              <p>
-                Nhấp vào <strong>Add file</strong> và chọn file <code className="code-snippet" style={{ display: 'inline', padding: '2px 8px' }}>.csv</code> vừa tải về. Nhấn <strong>Upload and preview</strong> &rarr; Kiểm tra thông tin mẫu &rarr; Nhấn <strong>Import products</strong>.
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Tab: Vercel Deploy Guide */}
-      {activeTab === 'deploy' && (
-        <div className="guide-card">
-          <h3 style={{ fontSize: '1.3rem', fontWeight: 700, marginBottom: '20px', display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <Rocket size={22} color="#6366f1" />
-            <span>Hướng dẫn Deploy dự án này lên Vercel miễn phí & nhanh nhất</span>
-          </h3>
-
-          <div className="guide-step">
-            <div className="step-number">1</div>
-            <div className="step-content">
-              <h4>Khởi tạo Git Repository và đẩy lên GitHub</h4>
-              <p>Mở terminal tại thư mục dự án và chạy các lệnh sau:</p>
-              <div style={{ position: 'relative' }}>
-                <pre className="code-snippet">
+            <div className="space-y-4 text-sm">
+              <div className="flex gap-4">
+                <div className="h-7 w-7 rounded-full bg-primary/20 text-primary font-bold flex items-center justify-center shrink-0 text-xs">
+                  1
+                </div>
+                <div className="flex-1 space-y-2">
+                  <h4 className="font-semibold text-foreground">Đẩy mã nguồn lên GitHub</h4>
+                  <div className="relative">
+                    <pre className="p-3 rounded-lg bg-black/60 font-mono text-xs text-sky-300 overflow-x-auto">
 {`git add .
-git commit -m "feat: add collection selector and default collection column"
+git commit -m "feat: shadcn ui with tailwind css"
 git remote add origin https://github.com/<username>/craw-shopify.git
 git branch -M main
 git push -u origin main`}
-                </pre>
-                <button
-                  type="button"
-                  style={{
-                    position: 'absolute',
-                    top: '12px',
-                    right: '12px',
-                    background: 'rgba(255,255,255,0.1)',
-                    border: '1px solid var(--border-subtle)',
-                    borderRadius: '4px',
-                    color: '#fff',
-                    padding: '4px 8px',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                    fontSize: '11px',
-                  }}
-                  onClick={() =>
-                    copyToClipboard(
-                      `git add .\ngit commit -m "feat: add collection selector and default collection column"\ngit push -u origin main`,
-                      'git'
-                    )
-                  }
-                >
-                  {copiedText === 'git' ? <Check size={12} color="#10b981" /> : <Copy size={12} />}
-                  <span>{copiedText === 'git' ? 'Đã sao chép' : 'Copy'}</span>
-                </button>
+                    </pre>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        copyToClipboard(
+                          `git add .\ngit commit -m "feat: shadcn ui with tailwind css"\ngit push -u origin main`,
+                          'git'
+                        )
+                      }
+                      className="absolute top-2 right-2 h-7 px-2 text-xs gap-1"
+                    >
+                      {copiedText === 'git' ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                      <span>{copiedText === 'git' ? 'Đã copy' : 'Copy'}</span>
+                    </Button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex gap-4">
+                <div className="h-7 w-7 rounded-full bg-primary/20 text-primary font-bold flex items-center justify-center shrink-0 text-xs">
+                  2
+                </div>
+                <div>
+                  <h4 className="font-semibold text-foreground">Import vào Vercel</h4>
+                  <p className="text-muted-foreground text-xs mt-0.5 leading-relaxed">
+                    1. Đăng nhập <a href="https://vercel.com" target="_blank" rel="noreferrer" className="text-sky-400 hover:underline">vercel.com</a> bằng tài khoản GitHub.<br />
+                    2. Nhấn <strong>&quot;Add New...&quot;</strong> &rarr; <strong>&quot;Project&quot;</strong> &rarr; chọn kho lưu trữ <strong>craw-shopify</strong>.<br />
+                    3. Nhấn <strong>&quot;Deploy&quot;</strong> (Vercel tự động nhận diện Next.js, không cần cấu hình thêm gì).
+                  </p>
+                </div>
               </div>
             </div>
-          </div>
-
-          <div className="guide-step">
-            <div className="step-number">2</div>
-            <div className="step-content">
-              <h4>Import vào Vercel</h4>
-              <p>
-                1. Truy cập <a href="https://vercel.com" target="_blank" rel="noreferrer" style={{ color: '#38bdf8' }}>vercel.com</a> và đăng nhập bằng tài khoản GitHub.<br />
-                2. Nhấp vào <strong>&quot;Add New...&quot;</strong> &rarr; <strong>&quot;Project&quot;</strong> &rarr; chọn <strong>craw-shopify</strong> &rarr; <strong>&quot;Deploy&quot;</strong>.<br />
-                3. Sau khoảng 1 phút, bạn sẽ nhận được đường link website trực tuyến!
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
+          </Card>
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }
