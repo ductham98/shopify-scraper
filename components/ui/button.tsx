@@ -9,17 +9,19 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default:
-          "bg-primary text-primary-foreground shadow hover:bg-primary/90",
+          "bg-primary text-primary-foreground shadow-sm hover:bg-primary/90 active:scale-[0.99]",
         destructive:
-          "bg-destructive text-destructive-foreground shadow-sm hover:bg-destructive/90",
+          "bg-destructive text-destructive-foreground shadow-sm hover:bg-destructive/90 active:scale-[0.99]",
         outline:
-          "border border-input bg-background shadow-sm hover:bg-accent hover:text-accent-foreground",
+          "border border-input bg-background shadow-sm hover:bg-accent hover:text-accent-foreground active:scale-[0.99]",
         secondary:
-          "bg-secondary text-secondary-foreground shadow-sm hover:bg-secondary/80",
-        ghost: "hover:bg-accent hover:text-accent-foreground",
+          "bg-secondary text-secondary-foreground shadow-sm hover:bg-secondary/80 active:scale-[0.99]",
+        ghost: "hover:bg-accent hover:text-accent-foreground active:scale-[0.99]",
         link: "text-primary underline-offset-4 hover:underline",
-        gradient: "bg-gradient-to-r from-indigo-500 via-purple-500 to-pink-500 text-white shadow-md hover:opacity-95 hover:shadow-indigo-500/25",
-        success: "bg-emerald-600 text-white shadow hover:bg-emerald-700",
+        gradient:
+          "bg-zinc-100 text-zinc-950 shadow-sm hover:bg-zinc-200 active:bg-zinc-300 font-semibold active:scale-[0.99]",
+        success:
+          "bg-emerald-600 text-white shadow-sm hover:bg-emerald-500 font-semibold active:scale-[0.99]",
       },
       size: {
         default: "h-9 px-4 py-2",
