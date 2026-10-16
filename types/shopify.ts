@@ -61,6 +61,7 @@ export interface ShopifyProduct {
   options: ShopifyOption[];
   status?: string;
   template_suffix?: string | null;
+  collections?: string[];
 }
 
 export interface ShopifyCollection {
@@ -97,6 +98,8 @@ export interface ExportConfig {
   vendorOverride: string;
   defaultInventoryQty: number;
   includeImages: boolean;
+  includeCollectionColumn: boolean;
+  autoAddCollectionToTags: boolean;
 }
 
 export interface CrawlStats {

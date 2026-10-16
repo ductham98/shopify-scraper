@@ -17,11 +17,13 @@ import {
   ExternalLink,
   Package,
   CheckCircle2,
-  AlertTriangle,
   HelpCircle,
   Rocket,
   Copy,
   Check,
+  CheckSquare,
+  SquareDashed,
+  RotateCcw,
 } from 'lucide-react';
 import JSZip from 'jszip';
 import {
@@ -43,9 +45,15 @@ import {
 export default function HomePage() {
   // Input & Configuration state
   const [urlInput, setUrlInput] = useState('');
-  const [targetType, setTargetType] = useState<'store' | 'collection'>('store');
   const [collectionHandle, setCollectionHandle] = useState<string>('');
   const [isAdvancedOpen, setIsAdvancedOpen] = useState(false);
+
+  // Collection Selection & Discovery
+  const [discoveredCollections, setDiscoveredCollections] = useState<ShopifyCollection[]>([]);
+  const [isScanningCollections, setIsScanningCollections] = useState(false);
+  const [collectionMode, setCollectionMode] = useState<'all' | 'custom'>('all');
+  const [selectedCollectionHandles, setSelectedCollectionHandles] = useState<string[]>([]);
+  const [collectionSearchQuery, setCollectionSearchQuery] = useState('');
 
   // Advanced options
   const [maxProductsLimit, setMaxProductsLimit] = useState<number | 'all'>('all');
@@ -57,6 +65,8 @@ export default function HomePage() {
     vendorOverride: '',
     defaultInventoryQty: 100,
     includeImages: true,
+    includeCollectionColumn: true, // Default: includes collection column as requested!
+    autoAddCollectionToTags: false,
   });
   const [fetchCollectionsAlso, setFetchCollectionsAlso] = useState(true);
 
@@ -64,6 +74,7 @@ export default function HomePage() {
   const [isCrawling, setIsCrawling] = useState(false);
   const [progressStatus, setProgressStatus] = useState<string>('');
   const [currentPage, setCurrentPage] = useState<number>(0);
+  const [currentCollectionProgress, setCurrentCollectionProgress] = useState<string>('');
   const [logs, setLogs] = useState<string[]>([]);
   const isStopRequested = useRef(false);
 
@@ -87,10 +98,10 @@ export default function HomePage() {
     setUrlInput(value);
     const parsed = parseShopifyUrl(value);
     if (parsed.isValid && parsed.type === 'collection' && parsed.collectionHandle) {
-      setTargetType('collection');
+      setCollectionMode('custom');
       setCollectionHandle(parsed.collectionHandle);
+      setSelectedCollectionHandles([parsed.collectionHandle]);
     } else if (parsed.isValid) {
-      setTargetType('store');
       setCollectionHandle('');
     }
   };
@@ -109,6 +120,87 @@ export default function HomePage() {
     setTimeout(() => setCopiedText(null), 2000);
   };
 
+  // Scan Store Collections
+  const handleScanCollections = async () => {
+    if (!parsedUrl.isValid) {
+      alert(parsedUrl.errorMessage || 'Vui lòng nhập URL hợp lệ trước khi quét Collections.');
+      return;
+    }
+
+    setIsScanningCollections(true);
+    addLog(`Đang quét danh sách Collections từ ${parsedUrl.baseUrl}...`);
+
+    const found: ShopifyCollection[] = [];
+    let page = 1;
+    let hasMore = true;
+
+    try {
+      while (hasMore) {
+        const colUrl = buildCollectionsEndpoint(parsedUrl.baseUrl, page, 250);
+        const res = await fetch(`/api/shopify/proxy?url=${encodeURIComponent(colUrl)}`);
+        const data = await res.json();
+
+        if (data.collections && Array.isArray(data.collections)) {
+          if (data.collections.length === 0) {
+            hasMore = false;
+          } else {
+            found.push(...data.collections);
+            if (data.collections.length < 250) {
+              hasMore = false;
+            } else {
+              page++;
+              await sleep(200);
+            }
+          }
+        } else {
+          hasMore = false;
+        }
+      }
+
+      setDiscoveredCollections(found);
+      setCollections(found);
+
+      if (found.length > 0) {
+        addLog(`✓ Đã tìm thấy ${found.length} Bộ sưu tập (Collections) của Store!`);
+        // If a collection handle was already extracted from URL, keep it selected; else select all by default
+        if (collectionHandle && found.some((c) => c.handle === collectionHandle)) {
+          setSelectedCollectionHandles([collectionHandle]);
+        } else {
+          setSelectedCollectionHandles(found.map((c) => c.handle));
+        }
+        setCollectionMode('custom');
+      } else {
+        addLog('Không tìm thấy Bộ sưu tập công khai nào hoặc store chưa tạo collection.');
+        alert('Không tìm thấy Bộ sưu tập nào từ store này. Bạn vẫn có thể cào toàn bộ sản phẩm của store.');
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      addLog(`Lỗi khi quét Collections: ${msg}`);
+      alert(`Không thể tải Collections: ${msg}`);
+    } finally {
+      setIsScanningCollections(false);
+    }
+  };
+
+  // Toggle collection selection
+  const handleToggleCollection = (handle: string) => {
+    setSelectedCollectionHandles((prev) => {
+      if (prev.includes(handle)) {
+        return prev.filter((h) => h !== handle);
+      } else {
+        return [...prev, handle];
+      }
+    });
+  };
+
+  const handleSelectAllCollections = () => {
+    setSelectedCollectionHandles(discoveredCollections.map((c) => c.handle));
+  };
+
+  const handleDeselectAllCollections = () => {
+    setSelectedCollectionHandles([]);
+  };
+
   // Start Crawl Process
   const handleStartCrawl = async () => {
     if (!parsedUrl.isValid) {
@@ -116,135 +208,226 @@ export default function HomePage() {
       return;
     }
 
+    if (collectionMode === 'custom' && selectedCollectionHandles.length === 0) {
+      alert('Vui lòng chọn ít nhất 1 Bộ sưu tập để tải, hoặc chuyển sang chế độ "Cào Toàn Bộ Store".');
+      return;
+    }
+
     setIsCrawling(true);
     isStopRequested.current = false;
     setProducts([]);
-    setCollections([]);
     setLogs([]);
     setCurrentPage(0);
+    setCurrentCollectionProgress('');
     setActiveTab('products');
 
     const baseUrl = parsedUrl.baseUrl;
     const storeDomain = new URL(baseUrl).hostname;
-    addLog(`Bắt đầu cào dữ liệu từ: ${baseUrl} (${targetType === 'collection' ? `Collection: ${collectionHandle}` : 'Toàn bộ Store'})`);
-
-    const loadedProducts: ShopifyProduct[] = [];
-    const loadedCollections: ShopifyCollection[] = [];
+    const loadedProductsMap = new Map<string, ShopifyProduct>();
+    const loadedCollections: ShopifyCollection[] = [...discoveredCollections];
 
     try {
-      // Step 1: If crawling whole store and collections requested, fetch collections
-      if (targetType === 'store' && fetchCollectionsAlso) {
-        setProgressStatus('Đang quét danh sách Bộ sưu tập (Collections)...');
-        addLog('Đang tải danh sách Collections...');
-        let colPage = 1;
-        let hasMoreCollections = true;
+      if (collectionMode === 'custom') {
+        // Mode: Crawl Selected Collections
+        const selectedCols = discoveredCollections.length > 0
+          ? discoveredCollections.filter((c) => selectedCollectionHandles.includes(c.handle))
+          : selectedCollectionHandles.map((h) => ({ id: h, handle: h, title: h } as ShopifyCollection));
 
-        while (hasMoreCollections && !isStopRequested.current) {
-          const colUrl = buildCollectionsEndpoint(baseUrl, colPage, 250);
-          const proxyUrl = `/api/shopify/proxy?url=${encodeURIComponent(colUrl)}`;
+        addLog(`Bắt đầu cào ${selectedCols.length} Bộ sưu tập đã chọn từ ${storeDomain}...`);
 
-          try {
+        for (let colIdx = 0; colIdx < selectedCols.length; colIdx++) {
+          if (isStopRequested.current) break;
+
+          const col = selectedCols[colIdx];
+          const colTitle = col.title || col.handle;
+          setCurrentCollectionProgress(`Collection [${colIdx + 1}/${selectedCols.length}]: "${colTitle}"`);
+          addLog(`[${colIdx + 1}/${selectedCols.length}] Đang cào Collection: "${colTitle}" (/collections/${col.handle})...`);
+
+          let page = 1;
+          let hasMoreInCol = true;
+          const limitPerPage = 250;
+
+          while (hasMoreInCol && !isStopRequested.current) {
+            setCurrentPage(page);
+            setProgressStatus(`Đang tải trang ${page} của collection "${colTitle}"...`);
+
+            const targetEndpoint = buildProductsEndpoint(baseUrl, page, limitPerPage, col.handle);
+            const proxyUrl = `/api/shopify/proxy?url=${encodeURIComponent(targetEndpoint)}`;
+
             const res = await fetch(proxyUrl);
             const data = await res.json();
 
-            if (data.collections && Array.isArray(data.collections)) {
-              if (data.collections.length === 0) {
-                hasMoreCollections = false;
-              } else {
-                loadedCollections.push(...data.collections);
-                setCollections([...loadedCollections]);
-                addLog(`Tải xong trang ${colPage} Collections: +${data.collections.length} (Tổng: ${loadedCollections.length})`);
-                if (data.collections.length < 250) {
-                  hasMoreCollections = false;
+            if (res.status === 429) {
+              addLog('Bị giới hạn tốc độ (Rate Limit 429). Đang chờ 3.5 giây để thử lại...');
+              await sleep(3500);
+              continue;
+            }
+
+            if (res.status === 403 || data.blocked) {
+              addLog('LỖI: Store có bảo vệ Cloudflare hoặc chặn public JSON endpoint.');
+              alert('Cửa hàng này chặn truy cập công khai hoặc được bảo vệ bằng Cloudflare/Captcha.');
+              isStopRequested.current = true;
+              break;
+            }
+
+            if (!res.ok || data.error) {
+              addLog(`Lỗi tại trang ${page} của collection "${colTitle}": ${data.error || 'Bỏ qua trang'}`);
+              break;
+            }
+
+            const pageProducts: ShopifyProduct[] = data.products || [];
+
+            if (pageProducts.length === 0) {
+              hasMoreInCol = false;
+            } else {
+              for (const prod of pageProducts) {
+                const key = String(prod.id || prod.handle);
+                if (loadedProductsMap.has(key)) {
+                  // Product already exists in another collection! Append this collection name
+                  const existing = loadedProductsMap.get(key)!;
+                  if (!existing.collections) {
+                    existing.collections = [];
+                  }
+                  if (!existing.collections.includes(colTitle)) {
+                    existing.collections.push(colTitle);
+                  }
                 } else {
-                  colPage++;
-                  await sleep(requestDelay);
+                  // New product: initialize its collections array
+                  prod.collections = [colTitle];
+                  loadedProductsMap.set(key, prod);
                 }
               }
-            } else {
-              hasMoreCollections = false;
+
+              const currentList = Array.from(loadedProductsMap.values());
+              setProducts([...currentList]);
+              addLog(`✓ Collection "${colTitle}" - Trang ${page}: +${pageProducts.length} sản phẩm. Tổng độc nhất: ${currentList.length}`);
+
+              // Check max limit
+              if (typeof maxProductsLimit === 'number' && currentList.length >= maxProductsLimit) {
+                addLog(`Đã đạt giới hạn số lượng cài đặt: ${maxProductsLimit} sản phẩm.`);
+                isStopRequested.current = true;
+                break;
+              }
+
+              if (pageProducts.length < limitPerPage) {
+                hasMoreInCol = false;
+              } else {
+                page++;
+                if (requestDelay > 0) await sleep(requestDelay);
+              }
             }
-          } catch (colErr: unknown) {
-            const errStr = colErr instanceof Error ? colErr.message : String(colErr);
-            addLog(`Không thể tải thêm collections: ${errStr}`);
-            hasMoreCollections = false;
+          }
+
+          if (requestDelay > 0 && !isStopRequested.current) {
+            await sleep(requestDelay);
           }
         }
-      }
+      } else {
+        // Mode: Crawl All Store Products
+        addLog(`Bắt đầu cào Toàn Bộ Store từ ${storeDomain}...`);
 
-      // Step 2: Fetch Products page by page
-      let page = 1;
-      let hasMoreProducts = true;
-      const limitPerPage = 250;
-
-      while (hasMoreProducts && !isStopRequested.current) {
-        setCurrentPage(page);
-        setProgressStatus(`Đang tải sản phẩm trang ${page}...`);
-        addLog(`Đang gửi yêu cầu trang ${page} (giới hạn 250 sản phẩm/trang)...`);
-
-        const targetEndpoint = buildProductsEndpoint(
-          baseUrl,
-          page,
-          limitPerPage,
-          targetType === 'collection' ? collectionHandle : undefined
-        );
-
-        const proxyUrl = `/api/shopify/proxy?url=${encodeURIComponent(targetEndpoint)}`;
-        const res = await fetch(proxyUrl);
-        const data = await res.json();
-
-        if (res.status === 429) {
-          addLog('Bị giới hạn tốc độ (Rate Limit - 429). Đang chờ 3.5 giây để thử lại...');
-          await sleep(3500);
-          continue;
+        // If collections also requested and not yet fetched
+        if (fetchCollectionsAlso && loadedCollections.length === 0) {
+          setProgressStatus('Đang quét danh sách Bộ sưu tập (Collections)...');
+          addLog('Đang tải danh sách Collections...');
+          let colPage = 1;
+          let hasMoreCol = true;
+          while (hasMoreCol && !isStopRequested.current) {
+            const colUrl = buildCollectionsEndpoint(baseUrl, colPage, 250);
+            try {
+              const res = await fetch(`/api/shopify/proxy?url=${encodeURIComponent(colUrl)}`);
+              const data = await res.json();
+              if (data.collections && Array.isArray(data.collections) && data.collections.length > 0) {
+                loadedCollections.push(...data.collections);
+                setCollections([...loadedCollections]);
+                setDiscoveredCollections([...loadedCollections]);
+                if (data.collections.length < 250) hasMoreCol = false;
+                else {
+                  colPage++;
+                  await sleep(200);
+                }
+              } else {
+                hasMoreCol = false;
+              }
+            } catch {
+              hasMoreCol = false;
+            }
+          }
         }
 
-        if (res.status === 403 || data.blocked) {
-          addLog('LỖI: Store có bảo vệ Cloudflare hoặc chặn public JSON endpoint.');
-          alert('Cửa hàng này chặn truy cập công khai hoặc được bảo vệ bằng Cloudflare/Captcha.');
-          break;
-        }
+        let page = 1;
+        let hasMoreProducts = true;
+        const limitPerPage = 250;
 
-        if (!res.ok || data.error) {
-          addLog(`LỖI: ${data.error || 'Không tải được trang sản phẩm.'}`);
-          break;
-        }
+        while (hasMoreProducts && !isStopRequested.current) {
+          setCurrentPage(page);
+          setProgressStatus(`Đang tải sản phẩm trang ${page}...`);
+          addLog(`Đang gửi yêu cầu trang ${page} (250 sản phẩm/trang)...`);
 
-        const newProducts: ShopifyProduct[] = data.products || [];
+          const targetEndpoint = buildProductsEndpoint(baseUrl, page, limitPerPage);
+          const proxyUrl = `/api/shopify/proxy?url=${encodeURIComponent(targetEndpoint)}`;
+          const res = await fetch(proxyUrl);
+          const data = await res.json();
 
-        if (newProducts.length === 0) {
-          addLog(`Trang ${page} không có thêm sản phẩm nào. Đã tải hết toàn bộ.`);
-          hasMoreProducts = false;
-        } else {
-          loadedProducts.push(...newProducts);
-          setProducts([...loadedProducts]);
-          addLog(`✓ Tải thành công trang ${page}: +${newProducts.length} sản phẩm. Tổng cộng hiện tại: ${loadedProducts.length}`);
+          if (res.status === 429) {
+            addLog('Bị giới hạn tốc độ (Rate Limit 429). Đang chờ 3.5 giây để thử lại...');
+            await sleep(3500);
+            continue;
+          }
 
-          // Check max limit
-          if (typeof maxProductsLimit === 'number' && loadedProducts.length >= maxProductsLimit) {
-            addLog(`Đã đạt giới hạn số lượng cài đặt: ${maxProductsLimit} sản phẩm.`);
-            hasMoreProducts = false;
+          if (res.status === 403 || data.blocked) {
+            addLog('LỖI: Store có bảo vệ Cloudflare hoặc chặn public JSON endpoint.');
+            alert('Cửa hàng này chặn truy cập công khai hoặc được bảo vệ bằng Cloudflare/Captcha.');
             break;
           }
 
-          if (newProducts.length < limitPerPage) {
-            addLog(`Đã đến trang cuối cùng. Hoàn tất cào sản phẩm.`);
+          if (!res.ok || data.error) {
+            addLog(`LỖI: ${data.error || 'Không tải được trang sản phẩm.'}`);
+            break;
+          }
+
+          const pageProducts: ShopifyProduct[] = data.products || [];
+
+          if (pageProducts.length === 0) {
+            addLog(`Trang ${page} không có thêm sản phẩm nào. Đã tải hết.`);
             hasMoreProducts = false;
           } else {
-            page++;
-            if (requestDelay > 0) {
-              await sleep(requestDelay);
+            for (const prod of pageProducts) {
+              const key = String(prod.id || prod.handle);
+              if (!prod.collections) {
+                // If user entered a specific collection initially
+                prod.collections = collectionHandle ? [collectionHandle] : ['All'];
+              }
+              loadedProductsMap.set(key, prod);
+            }
+
+            const currentList = Array.from(loadedProductsMap.values());
+            setProducts([...currentList]);
+            addLog(`✓ Tải thành công trang ${page}: +${pageProducts.length} sản phẩm. Tổng cộng: ${currentList.length}`);
+
+            if (typeof maxProductsLimit === 'number' && currentList.length >= maxProductsLimit) {
+              addLog(`Đã đạt giới hạn số lượng cài đặt: ${maxProductsLimit} sản phẩm.`);
+              hasMoreProducts = false;
+              break;
+            }
+
+            if (pageProducts.length < limitPerPage) {
+              hasMoreProducts = false;
+            } else {
+              page++;
+              if (requestDelay > 0) await sleep(requestDelay);
             }
           }
         }
       }
 
+      const finalList = Array.from(loadedProductsMap.values());
       if (isStopRequested.current) {
-        addLog('Người dùng đã bấm dừng cào dữ liệu.');
+        addLog(`Tiến trình đã tạm dừng. Tổng sản phẩm tải được: ${finalList.length}`);
         setProgressStatus('Đã tạm dừng theo yêu cầu.');
       } else {
-        addLog(`🎉 Hoàn tất cào dữ liệu từ ${storeDomain}! Tổng: ${loadedProducts.length} sản phẩm, ${loadedCollections.length} collections.`);
-        setProgressStatus(`Hoàn thành! Đã tải ${loadedProducts.length} sản phẩm.`);
+        addLog(`🎉 Hoàn tất cào dữ liệu từ ${storeDomain}! Tổng: ${finalList.length} sản phẩm.`);
+        setProgressStatus(`Hoàn thành! Đã tải ${finalList.length} sản phẩm.`);
       }
     } catch (err: unknown) {
       const errStr = err instanceof Error ? err.message : String(err);
@@ -290,15 +473,16 @@ export default function HomePage() {
     const blob = new Blob([csvString], { type: 'text/csv;charset=utf-8;' });
     const filename = `shopify_products_${getStoreIdentifier()}_${Date.now()}.csv`;
     downloadBlob(blob, filename);
-    addLog(`Đã tải xuống file CSV sản phẩm: ${filename}`);
+    addLog(`Đã tải xuống file CSV sản phẩm: ${filename} (Có cột Collection: ${exportConfig.includeCollectionColumn ? 'CÓ' : 'KHÔNG'})`);
   };
 
   const handleExportCollectionCsv = () => {
-    if (collections.length === 0) {
-      alert('Không có dữ liệu Collections để xuất. Bạn có thể cào toàn bộ store để lấy Collections.');
+    const list = collections.length > 0 ? collections : discoveredCollections;
+    if (list.length === 0) {
+      alert('Không có dữ liệu Collections để xuất. Bạn có thể bấm "Quét danh sách Collections" trước.');
       return;
     }
-    const csvString = generateShopifyCollectionCsv(collections);
+    const csvString = generateShopifyCollectionCsv(list);
     const blob = new Blob([csvString], { type: 'text/csv;charset=utf-8;' });
     const filename = `shopify_collections_${getStoreIdentifier()}_${Date.now()}.csv`;
     downloadBlob(blob, filename);
@@ -307,7 +491,7 @@ export default function HomePage() {
 
   const handleExportMappingCsv = () => {
     if (products.length === 0) return;
-    const colName = targetType === 'collection' ? collectionHandle : 'all-store';
+    const colName = collectionMode === 'custom' ? selectedCollectionHandles.join('+') : 'all-store';
     const csvString = generateCollectionProductMappingCsv(colName, colName, products);
     const blob = new Blob([csvString], { type: 'text/csv;charset=utf-8;' });
     const filename = `shopify_mapping_${getStoreIdentifier()}_${Date.now()}.csv`;
@@ -320,37 +504,38 @@ export default function HomePage() {
     const zip = new JSZip();
     const storeId = getStoreIdentifier();
 
-    // 1. Products CSV
+    // 1. Products CSV (with Collection column included)
     const productCsv = generateShopifyProductCsv(products, exportConfig);
     zip.file(`1_shopify_products_import_${storeId}.csv`, productCsv);
 
     // 2. Collections CSV
-    if (collections.length > 0) {
-      const colCsv = generateShopifyCollectionCsv(collections);
+    const colList = collections.length > 0 ? collections : discoveredCollections;
+    if (colList.length > 0) {
+      const colCsv = generateShopifyCollectionCsv(colList);
       zip.file(`2_shopify_collections_${storeId}.csv`, colCsv);
     }
 
     // 3. Mapping CSV
     const mappingCsv = generateCollectionProductMappingCsv(
-      targetType === 'collection' ? collectionHandle : 'all',
-      targetType === 'collection' ? collectionHandle : 'all',
+      collectionMode === 'custom' ? selectedCollectionHandles.join(', ') : 'all',
+      collectionMode === 'custom' ? selectedCollectionHandles.join(', ') : 'all',
       products
     );
     zip.file(`3_collection_products_mapping_${storeId}.csv`, mappingCsv);
 
     // 4. Raw JSONs
     zip.file(`raw_products_${storeId}.json`, JSON.stringify(products, null, 2));
-    if (collections.length > 0) {
-      zip.file(`raw_collections_${storeId}.json`, JSON.stringify(collections, null, 2));
+    if (colList.length > 0) {
+      zip.file(`raw_collections_${storeId}.json`, JSON.stringify(colList, null, 2));
     }
 
     // 5. Instruction guide file
     const readmeText = `=====================================================
-HƯỚNG DẪN IMPORT SẢN PHẨM VÀO CỬA HÀNG SHOPIFY CỦA BẠN
+HƯỚNG DẪN IMPORT SẢN PHẨM VÀO CỬA HÀNG SHOPIFY
 =====================================================
 Store nguồn: ${parsedUrl.baseUrl || 'N/A'}
 Tổng sản phẩm: ${products.length}
-Tổng bộ sưu tập: ${collections.length}
+Có cột Collection: ${exportConfig.includeCollectionColumn ? 'CÓ' : 'KHÔNG'}
 Ngày xuất: ${new Date().toLocaleString('vi-VN')}
 
 CÁC BƯỚC IMPORT:
@@ -358,7 +543,7 @@ CÁC BƯỚC IMPORT:
 2. Vào mục "Products" (Sản phẩm).
 3. Ở góc trên bên phải, nhấn nút "Import" (Nhập).
 4. Nhấn "Add file" và chọn file "1_shopify_products_import_${storeId}.csv".
-5. Tùy chọn: Chọn "Overwrite any current products that have the same handle" nếu muốn ghi đè.
+5. File đã có sẵn cột "Collection" tự động gán tên bộ sưu tập cho từng sản phẩm.
 6. Nhấn "Upload and preview" -> Xem lại thông tin mẫu.
 7. Nhấn "Import products" và đợi Shopify xử lý!
 =====================================================`;
@@ -389,6 +574,15 @@ CÁC BƯỚC IMPORT:
     return products.reduce((acc, p) => acc + (p.images?.length || 0), 0);
   }, [products]);
 
+  // Filtered collections for collection grid
+  const filteredDiscoveredCollections = useMemo(() => {
+    if (!collectionSearchQuery.trim()) return discoveredCollections;
+    const q = collectionSearchQuery.toLowerCase();
+    return discoveredCollections.filter(
+      (c) => c.title.toLowerCase().includes(q) || c.handle.toLowerCase().includes(q)
+    );
+  }, [discoveredCollections, collectionSearchQuery]);
+
   // Vendors list for filtering
   const vendorList = useMemo(() => {
     const set = new Set<string>();
@@ -405,6 +599,7 @@ CÁC BƯỚC IMPORT:
         !searchQuery ||
         p.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
         p.handle.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (p.collections && p.collections.some((c) => c.toLowerCase().includes(searchQuery.toLowerCase()))) ||
         (typeof p.tags === 'string' ? p.tags : Array.isArray(p.tags) ? p.tags.join(' ') : '').toLowerCase().includes(searchQuery.toLowerCase());
 
       const matchVendor = selectedVendor === 'all' || p.vendor === selectedVendor;
@@ -425,7 +620,7 @@ CÁC BƯỚC IMPORT:
             Shopify <span className="brand-title-accent">Store Harvester</span>
           </h1>
           <p className="brand-subtitle">
-            Tải toàn bộ sản phẩm, biến thể, hình ảnh và collections từ bất kỳ store Shopify nào — Xuất file CSV chuẩn 100% để import trực tiếp vào Shopify.
+            Cào toàn bộ sản phẩm hoặc tùy chọn theo Collections — Tự động thêm cột Collection vào file CSV chuẩn để nhập trực tiếp vào Shopify.
           </p>
         </div>
 
@@ -436,11 +631,11 @@ CÁC BƯỚC IMPORT:
           </span>
           <span className="badge-tag">
             <FileSpreadsheet size={14} color="#38bdf8" />
-            Chuẩn Shopify Import CSV
+            Có sẵn cột Collection
           </span>
           <span className="badge-tag">
             <CheckCircle2 size={14} color="#a855f7" />
-            Next.js App Router
+            Chuẩn Shopify Import CSV
           </span>
         </div>
       </header>
@@ -457,18 +652,40 @@ CÁC BƯỚC IMPORT:
             )}
           </div>
 
-          <div className="input-box-wrapper">
-            <div className="input-icon-prefix">
-              <Globe size={20} />
+          <div style={{ display: 'flex', gap: '10px', alignItems: 'stretch', flexWrap: 'wrap' }}>
+            <div className="input-box-wrapper" style={{ flex: '1', minWidth: '280px' }}>
+              <div className="input-icon-prefix">
+                <Globe size={20} />
+              </div>
+              <input
+                type="text"
+                className="main-input"
+                placeholder="VD: https://gymshark.com hoặc https://store.myshopify.com/collections/frontpage"
+                value={urlInput}
+                onChange={(e) => handleUrlChange(e.target.value)}
+                disabled={isCrawling}
+              />
             </div>
-            <input
-              type="text"
-              className="main-input"
-              placeholder="VD: https://gymshark.com hoặc https://store.myshopify.com/collections/frontpage"
-              value={urlInput}
-              onChange={(e) => handleUrlChange(e.target.value)}
-              disabled={isCrawling}
-            />
+
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={handleScanCollections}
+              disabled={!parsedUrl.isValid || isScanningCollections || isCrawling}
+              style={{ whiteSpace: 'nowrap', padding: '14px 20px' }}
+            >
+              {isScanningCollections ? (
+                <>
+                  <RotateCcw size={16} className="spin" />
+                  <span>Đang quét Collections...</span>
+                </>
+              ) : (
+                <>
+                  <Layers size={16} color="#38bdf8" />
+                  <span>Quét danh sách Collections</span>
+                </>
+              )}
+            </button>
           </div>
 
           {/* Quick Presets */}
@@ -477,18 +694,10 @@ CÁC BƯỚC IMPORT:
             <button
               type="button"
               className="preset-chip"
-              onClick={() => handleUrlChange('https://shop.fender.com/collections/electric-guitars')}
-              disabled={isCrawling}
-            >
-              Fender (Collection Guitars)
-            </button>
-            <button
-              type="button"
-              className="preset-chip"
               onClick={() => handleUrlChange('https://allbirds.com')}
               disabled={isCrawling}
             >
-              Allbirds Store
+              Allbirds Store (Nhiều Collection)
             </button>
             <button
               type="button"
@@ -497,6 +706,14 @@ CÁC BƯỚC IMPORT:
               disabled={isCrawling}
             >
               Gymshark Store
+            </button>
+            <button
+              type="button"
+              className="preset-chip"
+              onClick={() => handleUrlChange('https://shop.fender.com/collections/electric-guitars')}
+              disabled={isCrawling}
+            >
+              Fender (Collection Guitars)
             </button>
           </div>
 
@@ -507,34 +724,164 @@ CÁC BƯỚC IMPORT:
                 <Package size={16} />
                 <span>
                   {parsedUrl.type === 'collection'
-                    ? `Phát hiện liên kết Bộ sưu tập: "${collectionHandle || parsedUrl.collectionHandle}"`
-                    : 'Phát hiện liên kết Cửa hàng (Toàn bộ Store)'}
+                    ? `Phát hiện URL Bộ sưu tập: "${collectionHandle || parsedUrl.collectionHandle}"`
+                    : 'Đã nhận diện Store Shopify hợp lệ'}
                 </span>
               </div>
 
               <div className="detection-actions">
                 <button
                   type="button"
-                  className={`btn-pill-toggle ${targetType === 'store' ? 'active' : ''}`}
-                  onClick={() => setTargetType('store')}
+                  className={`btn-pill-toggle ${collectionMode === 'all' ? 'active' : ''}`}
+                  onClick={() => setCollectionMode('all')}
                   disabled={isCrawling}
                 >
-                  Cào Toàn Bộ Store
+                  Tải Toàn Bộ Store
                 </button>
-                {parsedUrl.collectionHandle && (
+                <button
+                  type="button"
+                  className={`btn-pill-toggle ${collectionMode === 'custom' ? 'active' : ''}`}
+                  onClick={() => {
+                    setCollectionMode('custom');
+                    if (discoveredCollections.length === 0) {
+                      handleScanCollections();
+                    }
+                  }}
+                  disabled={isCrawling}
+                >
+                  Tùy Chọn Tải Theo Collection {discoveredCollections.length > 0 && `(${selectedCollectionHandles.length}/${discoveredCollections.length})`}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Collection Selector Panel (When Collections are discovered or Custom mode chosen) */}
+          {(discoveredCollections.length > 0 || collectionMode === 'custom') && (
+            <div className="collection-panel">
+              <div className="collection-panel-header">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Layers size={18} color="#a855f7" />
+                  <span style={{ fontWeight: 700, fontSize: '14px', color: '#fff' }}>
+                    Tùy chọn tải theo Collections ({discoveredCollections.length} bộ sưu tập)
+                  </span>
+                </div>
+
+                <div className="collection-mode-selector">
                   <button
                     type="button"
-                    className={`btn-pill-toggle ${targetType === 'collection' ? 'active' : ''}`}
-                    onClick={() => {
-                      setTargetType('collection');
-                      setCollectionHandle(parsedUrl.collectionHandle || '');
-                    }}
+                    className={`collection-mode-btn ${collectionMode === 'all' ? 'active' : ''}`}
+                    onClick={() => setCollectionMode('all')}
                     disabled={isCrawling}
                   >
-                    Chỉ Cào Collection Này
+                    Tất cả sản phẩm Store
                   </button>
-                )}
+                  <button
+                    type="button"
+                    className={`collection-mode-btn ${collectionMode === 'custom' ? 'active' : ''}`}
+                    onClick={() => setCollectionMode('custom')}
+                    disabled={isCrawling}
+                  >
+                    Chỉ các Collection đã chọn ({selectedCollectionHandles.length})
+                  </button>
+                </div>
               </div>
+
+              {collectionMode === 'custom' && (
+                <>
+                  <div className="collection-actions-bar">
+                    <div style={{ position: 'relative', flex: 1, minWidth: '220px' }}>
+                      <div className="input-icon-prefix" style={{ left: '10px' }}>
+                        <Search size={14} />
+                      </div>
+                      <input
+                        type="text"
+                        className="collection-search-input"
+                        placeholder="Tìm lọc bộ sưu tập theo tên..."
+                        value={collectionSearchQuery}
+                        onChange={(e) => setCollectionSearchQuery(e.target.value)}
+                      />
+                    </div>
+
+                    <div style={{ display: 'flex', gap: '8px' }}>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{ padding: '6px 12px', fontSize: '12px' }}
+                        onClick={handleSelectAllCollections}
+                        disabled={isCrawling}
+                      >
+                        <CheckSquare size={14} />
+                        <span>Chọn tất cả ({discoveredCollections.length})</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{ padding: '6px 12px', fontSize: '12px' }}
+                        onClick={handleDeselectAllCollections}
+                        disabled={isCrawling}
+                      >
+                        <SquareDashed size={14} />
+                        <span>Bỏ chọn</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Collections Checkboxes Grid */}
+                  <div className="collection-grid">
+                    {filteredDiscoveredCollections.map((col) => {
+                      const isSelected = selectedCollectionHandles.includes(col.handle);
+                      return (
+                        <div
+                          key={col.handle}
+                          className={`collection-card ${isSelected ? 'selected' : ''}`}
+                          onClick={() => !isCrawling && handleToggleCollection(col.handle)}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => {}} // handled by parent div
+                            style={{ cursor: 'pointer', accentColor: 'var(--accent-primary)' }}
+                          />
+
+                          {col.image?.src ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={col.image.src}
+                              alt={col.title}
+                              className="collection-thumb"
+                              loading="lazy"
+                            />
+                          ) : (
+                            <div
+                              className="collection-thumb"
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                fontSize: '10px',
+                                color: 'var(--text-muted)',
+                              }}
+                            >
+                              📁
+                            </div>
+                          )}
+
+                          <div className="collection-info">
+                            <div className="collection-title">{col.title}</div>
+                            <div className="collection-handle">/collections/{col.handle}</div>
+                          </div>
+
+                          {col.products_count != null && (
+                            <span className="collection-count-badge">
+                              {col.products_count} sp
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
             </div>
           )}
 
@@ -546,7 +893,7 @@ CÁC BƯỚC IMPORT:
               onClick={() => setIsAdvancedOpen(!isAdvancedOpen)}
             >
               <Settings size={16} />
-              <span>Cài đặt nâng cao (Số lượng, giá bán, tag, tồn kho, trạng thái...)</span>
+              <span>Cài đặt nâng cao (Cột Collection trong CSV, số lượng, giá bán, tag...)</span>
               {isAdvancedOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
             </button>
 
@@ -650,17 +997,37 @@ CÁC BƯỚC IMPORT:
                   </select>
                 </div>
 
-                <div className="form-group" style={{ justifyContent: 'center' }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '13px' }}>
+                {/* Important checkboxes requested by user */}
+                <div className="form-group" style={{ gridColumn: 'span 2' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '13px', fontWeight: 600, color: '#38bdf8' }}>
+                    <input
+                      type="checkbox"
+                      checked={exportConfig.includeCollectionColumn}
+                      onChange={(e) => setExportConfig({ ...exportConfig, includeCollectionColumn: e.target.checked })}
+                    />
+                    <span>Mặc định thêm cột &quot;Collection&quot; trong file CSV để tự động thêm bộ sưu tập khi import</span>
+                  </label>
+
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '13px', marginTop: '6px' }}>
+                    <input
+                      type="checkbox"
+                      checked={exportConfig.autoAddCollectionToTags}
+                      onChange={(e) => setExportConfig({ ...exportConfig, autoAddCollectionToTags: e.target.checked })}
+                    />
+                    <span>Tự động thêm tên Collection vào trường Tags sản phẩm (cho Shopify Automated Smart Collections)</span>
+                  </label>
+
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '13px', marginTop: '6px' }}>
                     <input
                       type="checkbox"
                       checked={fetchCollectionsAlso}
                       onChange={(e) => setFetchCollectionsAlso(e.target.checked)}
-                      disabled={isCrawling || targetType === 'collection'}
+                      disabled={isCrawling}
                     />
-                    <span>Tải cả danh sách Bộ sưu tập (Collections)</span>
+                    <span>Tải danh sách Collections khi cào toàn bộ store</span>
                   </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '13px', marginTop: '8px' }}>
+
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '13px', marginTop: '6px' }}>
                     <input
                       type="checkbox"
                       checked={exportConfig.includeImages}
@@ -683,7 +1050,11 @@ CÁC BƯỚC IMPORT:
                 disabled={!parsedUrl.isValid}
               >
                 <Play size={18} fill="currentColor" />
-                <span>Bắt đầu cào dữ liệu</span>
+                <span>
+                  {collectionMode === 'custom'
+                    ? `Bắt đầu cào ${selectedCollectionHandles.length} Collection đã chọn`
+                    : 'Bắt đầu cào Toàn Bộ Store'}
+                </span>
               </button>
             ) : (
               <button type="button" className="btn-danger" onClick={handleStopCrawl}>
@@ -698,9 +1069,9 @@ CÁC BƯỚC IMPORT:
                 className="btn-secondary"
                 onClick={() => {
                   setProducts([]);
-                  setCollections([]);
                   setLogs([]);
                   setProgressStatus('');
+                  setCurrentCollectionProgress('');
                 }}
               >
                 Xóa dữ liệu cũ
@@ -715,7 +1086,7 @@ CÁC BƯỚC IMPORT:
             <div className="progress-header">
               <span style={{ fontWeight: 600, color: '#f8fafc' }}>{progressStatus}</span>
               <span style={{ color: 'var(--text-accent)', fontFamily: 'var(--font-mono)' }}>
-                {currentPage > 0 ? `Trang hiện tại: ${currentPage}` : ''}
+                {currentCollectionProgress ? currentCollectionProgress : currentPage > 0 ? `Trang: ${currentPage}` : ''}
               </span>
             </div>
             <div className="progress-bar-bg">
@@ -737,7 +1108,7 @@ CÁC BƯỚC IMPORT:
           </div>
           <span className="stat-label">Tổng sản phẩm</span>
           <span className="stat-value">{products.length.toLocaleString('vi-VN')}</span>
-          <span className="stat-hint">Sản phẩm gốc từ store</span>
+          <span className="stat-hint">Sản phẩm độc nhất</span>
         </div>
 
         <div className="stat-card">
@@ -746,7 +1117,7 @@ CÁC BƯỚC IMPORT:
           </div>
           <span className="stat-label">Tổng biến thể (Variants)</span>
           <span className="stat-value">{totalVariants.toLocaleString('vi-VN')}</span>
-          <span className="stat-hint">Màu sắc, kích cỡ, SKU...</span>
+          <span className="stat-hint">Size, màu, SKU...</span>
         </div>
 
         <div className="stat-card">
@@ -755,7 +1126,7 @@ CÁC BƯỚC IMPORT:
           </div>
           <span className="stat-label">Tổng ảnh sản phẩm</span>
           <span className="stat-value">{totalImages.toLocaleString('vi-VN')}</span>
-          <span className="stat-hint">Link ảnh gốc độ phân giải cao</span>
+          <span className="stat-hint">Link ảnh gốc HD</span>
         </div>
 
         <div className="stat-card">
@@ -763,8 +1134,8 @@ CÁC BƯỚC IMPORT:
             <FolderArchive size={28} />
           </div>
           <span className="stat-label">Bộ sưu tập (Collections)</span>
-          <span className="stat-value">{collections.length.toLocaleString('vi-VN')}</span>
-          <span className="stat-hint">Danh mục nhóm sản phẩm</span>
+          <span className="stat-value">{discoveredCollections.length.toLocaleString('vi-VN')}</span>
+          <span className="stat-hint">Đã chọn: {selectedCollectionHandles.length}</span>
         </div>
       </section>
 
@@ -773,10 +1144,10 @@ CÁC BƯỚC IMPORT:
         <section className="export-panel">
           <div className="export-panel-title">
             <Download size={22} color="#10b981" />
-            <span>Khu vực tải file (Export Hub)</span>
+            <span>Khu vực tải file (Export Hub) — Đã bao gồm cột Collection mặc định</span>
           </div>
           <p className="export-panel-desc">
-            Dữ liệu đã sẵn sàng! Bạn có thể tải file CSV chuẩn để nhập ngay vào Shopify, hoặc tải gói ZIP chứa đầy đủ file.
+            Dữ liệu đã chuẩn hóa xong! File CSV chứa sẵn cột <strong>Collection</strong> tương ứng cho mỗi sản phẩm để tự động thêm vào danh mục khi import vào Shopify.
           </p>
 
           <div className="export-buttons-grid">
@@ -787,7 +1158,7 @@ CÁC BƯỚC IMPORT:
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <FileSpreadsheet size={18} />
-                <span>Tải CSV Sản Phẩm (Chuẩn Shopify)</span>
+                <span>Tải CSV Sản Phẩm (Có Cột Collection)</span>
               </div>
               <span className="subtitle">
                 Đúng định dạng 100% — Nhập trực tiếp vào Shopify Admin
@@ -798,11 +1169,11 @@ CÁC BƯỚC IMPORT:
               type="button"
               className="btn-export-item"
               onClick={handleExportCollectionCsv}
-              disabled={collections.length === 0}
+              disabled={discoveredCollections.length === 0 && collections.length === 0}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <Layers size={18} color="#38bdf8" />
-                <span>Tải CSV Collections ({collections.length})</span>
+                <span>Tải CSV Collections ({discoveredCollections.length || collections.length})</span>
               </div>
               <span className="subtitle">Danh sách bộ sưu tập, mô tả và banner</span>
             </button>
@@ -816,7 +1187,7 @@ CÁC BƯỚC IMPORT:
                 <FolderArchive size={18} color="#a855f7" />
                 <span>Tải Mapping Sản phẩm - Collection</span>
               </div>
-              <span className="subtitle">Bảng liên kết sản phẩm thuộc collection nào</span>
+              <span className="subtitle">Bảng đối soát sản phẩm thuộc collection nào</span>
             </button>
 
             <button
@@ -860,7 +1231,7 @@ CÁC BƯỚC IMPORT:
           className={`tab-btn ${activeTab === 'collections' ? 'active' : ''}`}
           onClick={() => setActiveTab('collections')}
         >
-          Bộ sưu tập ({collections.length})
+          Bộ sưu tập ({discoveredCollections.length || collections.length})
         </button>
         <button
           type="button"
@@ -893,7 +1264,7 @@ CÁC BƯỚC IMPORT:
               <Package size={48} color="var(--text-muted)" style={{ margin: '0 auto 16px' }} />
               <h3 style={{ fontSize: '1.2rem', marginBottom: '8px' }}>Chưa có sản phẩm nào được tải</h3>
               <p style={{ color: 'var(--text-secondary)', maxWidth: '480px', margin: '0 auto' }}>
-                Vui lòng nhập link website hoặc link bộ sưu tập Shopify ở khung bên trên rồi bấm &quot;Bắt đầu cào dữ liệu&quot;.
+                Nhập link website store, nhấn &quot;Quét danh sách Collections&quot; để chọn danh mục hoặc bấm &quot;Bắt đầu cào Toàn Bộ Store&quot;.
               </p>
             </div>
           ) : (
@@ -909,7 +1280,7 @@ CÁC BƯỚC IMPORT:
                       type="text"
                       className="main-input"
                       style={{ padding: '10px 14px 10px 42px', fontSize: '13px' }}
-                      placeholder="Tìm kiếm theo tiêu đề, handle, tags..."
+                      placeholder="Tìm theo tên, handle, collection, tags..."
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                     />
@@ -942,8 +1313,8 @@ CÁC BƯỚC IMPORT:
                       <th style={{ width: '60px' }}>Ảnh</th>
                       <th>Tên sản phẩm</th>
                       <th>Handle</th>
+                      <th>Collection (Bộ sưu tập)</th>
                       <th>Vendor</th>
-                      <th>Loại</th>
                       <th>Biến thể</th>
                       <th>Giá bán</th>
                       <th>Tags</th>
@@ -985,8 +1356,18 @@ CÁC BƯỚC IMPORT:
                           <td style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', color: '#94a3b8' }}>
                             {prod.handle}
                           </td>
+                          <td style={{ maxWidth: '220px' }}>
+                            {prod.collections && prod.collections.length > 0 ? (
+                              prod.collections.map((colName, cIdx) => (
+                                <span key={cIdx} className="badge-collection">
+                                  {colName}
+                                </span>
+                              ))
+                            ) : (
+                              <span style={{ color: 'var(--text-muted)', fontSize: '12px' }}>Chưa gán</span>
+                            )}
+                          </td>
                           <td>{prod.vendor || '-'}</td>
-                          <td>{prod.product_type || '-'}</td>
                           <td>
                             <span className="badge-pill badge-variant">
                               {prod.variants?.length || 1} biến thể
@@ -995,7 +1376,7 @@ CÁC BƯỚC IMPORT:
                           <td style={{ fontWeight: 700, color: '#34d399' }}>
                             {priceMin ? `${priceMin}` : '-'}
                           </td>
-                          <td style={{ maxWidth: '200px', fontSize: '12px', color: 'var(--text-muted)' }}>
+                          <td style={{ maxWidth: '180px', fontSize: '12px', color: 'var(--text-muted)' }}>
                             <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                               {Array.isArray(prod.tags) ? prod.tags.join(', ') : prod.tags || '-'}
                             </div>
@@ -1020,13 +1401,21 @@ CÁC BƯỚC IMPORT:
       {/* Tab: Collections Preview */}
       {activeTab === 'collections' && (
         <div>
-          {collections.length === 0 ? (
+          {discoveredCollections.length === 0 && collections.length === 0 ? (
             <div className="glass-card" style={{ textAlign: 'center', padding: '48px 20px' }}>
               <Layers size={48} color="var(--text-muted)" style={{ margin: '0 auto 16px' }} />
               <h3 style={{ fontSize: '1.2rem', marginBottom: '8px' }}>Chưa có bộ sưu tập nào</h3>
-              <p style={{ color: 'var(--text-secondary)', maxWidth: '480px', margin: '0 auto' }}>
-                Nếu cào theo URL của 1 collection cụ thể, hãy chuyển sang chế độ &quot;Cào Toàn Bộ Store&quot; và bật tùy chọn &quot;Tải cả danh sách Bộ sưu tập&quot; để lấy tất cả Collections.
+              <p style={{ color: 'var(--text-secondary)', maxWidth: '480px', margin: '0 auto 16px' }}>
+                Bấm vào nút &quot;Quét danh sách Collections&quot; ở trên để khám phá tất cả các danh mục của cửa hàng.
               </p>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={handleScanCollections}
+                disabled={!parsedUrl.isValid || isScanningCollections}
+              >
+                Quét Collections ngay
+              </button>
             </div>
           ) : (
             <div className="table-wrapper">
@@ -1038,47 +1427,56 @@ CÁC BƯỚC IMPORT:
                     <th>Handle</th>
                     <th>Số sản phẩm</th>
                     <th>Thứ tự sắp xếp</th>
-                    <th>Cập nhật gần nhất</th>
+                    <th>Trạng thái chọn tải</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {collections.map((c) => (
-                    <tr key={c.id || c.handle}>
-                      <td>
-                        {c.image?.src ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={c.image.src}
-                            alt={c.title}
-                            className="product-img-thumb"
-                            loading="lazy"
-                          />
-                        ) : (
-                          <div
-                            className="product-img-thumb"
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              fontSize: '10px',
-                              color: 'var(--text-muted)',
-                            }}
+                  {(discoveredCollections.length > 0 ? discoveredCollections : collections).map((c) => {
+                    const isSelected = selectedCollectionHandles.includes(c.handle);
+                    return (
+                      <tr key={c.id || c.handle}>
+                        <td>
+                          {c.image?.src ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={c.image.src}
+                              alt={c.title}
+                              className="product-img-thumb"
+                              loading="lazy"
+                            />
+                          ) : (
+                            <div
+                              className="product-img-thumb"
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                fontSize: '10px',
+                                color: 'var(--text-muted)',
+                              }}
+                            >
+                              Không ảnh
+                            </div>
+                          )}
+                        </td>
+                        <td style={{ fontWeight: 600 }}>{c.title}</td>
+                        <td style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', color: '#38bdf8' }}>
+                          {c.handle}
+                        </td>
+                        <td>{c.products_count != null ? c.products_count : '-'}</td>
+                        <td>{c.sort_order || 'best-selling'}</td>
+                        <td>
+                          <button
+                            type="button"
+                            className={`btn-pill-toggle ${isSelected ? 'active' : ''}`}
+                            onClick={() => handleToggleCollection(c.handle)}
                           >
-                            Không ảnh
-                          </div>
-                        )}
-                      </td>
-                      <td style={{ fontWeight: 600 }}>{c.title}</td>
-                      <td style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', color: '#38bdf8' }}>
-                        {c.handle}
-                      </td>
-                      <td>{c.products_count != null ? c.products_count : '-'}</td>
-                      <td>{c.sort_order || 'best-selling'}</td>
-                      <td style={{ color: 'var(--text-muted)', fontSize: '12px' }}>
-                        {c.updated_at ? new Date(c.updated_at).toLocaleDateString('vi-VN') : '-'}
-                      </td>
-                    </tr>
-                  ))}
+                            {isSelected ? '✓ Đã chọn tải' : '+ Thêm vào tải'}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -1106,15 +1504,15 @@ CÁC BƯỚC IMPORT:
         <div className="guide-card">
           <h3 style={{ fontSize: '1.3rem', fontWeight: 700, marginBottom: '20px', display: 'flex', alignItems: 'center', gap: '10px' }}>
             <HelpCircle size={22} color="#10b981" />
-            <span>Quy trình Import file CSV vào Shopify Admin không lỗi</span>
+            <span>Quy trình Import file CSV vào Shopify & Tự động nhận diện Collection</span>
           </h3>
 
           <div className="guide-step">
             <div className="step-number">1</div>
             <div className="step-content">
-              <h4>Tải file CSV Chuẩn Shopify từ công cụ này</h4>
+              <h4>File CSV đã tự động gắn cột Collection</h4>
               <p>
-                Nhấn nút màu xanh <strong>&quot;Tải CSV Sản Phẩm (Chuẩn Shopify)&quot;</strong> ở phía trên. File được mã hóa UTF-8 với BOM giúp giữ nguyên vẹn ký tự tiếng Việt, dấu phẩy, hình ảnh và định dạng HTML mô tả.
+                File CSV tải từ công cụ này đã được tích hợp sẵn cột <strong>Collection</strong> tương ứng cho từng sản phẩm. Đồng thời bạn cũng có thể bật tính năng tự động gán tên Collection vào cột <strong>Tags</strong> để Shopify Smart Collection tự động nhóm sản phẩm vào danh mục tương ứng.
               </p>
             </div>
           </div>
@@ -1122,7 +1520,7 @@ CÁC BƯỚC IMPORT:
           <div className="guide-step">
             <div className="step-number">2</div>
             <div className="step-content">
-              <h4>Mở trang quản trị Shopify của bạn (Shopify Admin)</h4>
+              <h4>Mở trang quản trị Shopify (Shopify Admin)</h4>
               <p>
                 Đăng nhập vào trang quản trị Shopify của bạn: <code className="code-snippet" style={{ display: 'inline', padding: '2px 8px' }}>https://admin.shopify.com/store/ten-store-cua-ban</code>
               </p>
@@ -1132,9 +1530,9 @@ CÁC BƯỚC IMPORT:
           <div className="guide-step">
             <div className="step-number">3</div>
             <div className="step-content">
-              <h4>Truy cập mục Products (Sản phẩm)</h4>
+              <h4>Truy cập mục Products (Sản phẩm) & Nhấn Import</h4>
               <p>
-                Ở menu bên trái, nhấp vào <strong>Products</strong> (Sản phẩm). Sau đó nhìn lên góc trên bên phải màn hình, nhấp vào nút <strong>Import</strong> (Nhập).
+                Ở menu bên trái, nhấp vào <strong>Products</strong> &rarr; Nhìn lên góc trên bên phải màn hình, nhấp vào nút <strong>Import</strong> (Nhập).
               </p>
             </div>
           </div>
@@ -1142,19 +1540,9 @@ CÁC BƯỚC IMPORT:
           <div className="guide-step">
             <div className="step-number">4</div>
             <div className="step-content">
-              <h4>Tải file và kiểm tra xem trước</h4>
+              <h4>Chọn file và hoàn tất Import</h4>
               <p>
-                Nhấp vào <strong>Add file</strong> và chọn file <code className="code-snippet" style={{ display: 'inline', padding: '2px 8px' }}>.csv</code> vừa tải về. Bạn có thể tick chọn <em>&quot;Overwrite any current products that have the same handle&quot;</em> nếu muốn cập nhật sản phẩm đã tồn tại. Nhấn <strong>Upload and preview</strong>.
-              </p>
-            </div>
-          </div>
-
-          <div className="guide-step">
-            <div className="step-number">5</div>
-            <div className="step-content">
-              <h4>Xác nhận Import</h4>
-              <p>
-                Kiểm tra thông tin mẫu sản phẩm đầu tiên hiển thị trên màn hình. Nhấn <strong>Import products</strong>. Hệ thống Shopify sẽ tự động tải các hình ảnh từ link ảnh gốc và lưu vào CDN Shopify của bạn mà không tốn công tải ảnh thủ công!
+                Nhấp vào <strong>Add file</strong> và chọn file <code className="code-snippet" style={{ display: 'inline', padding: '2px 8px' }}>.csv</code> vừa tải về. Nhấn <strong>Upload and preview</strong> &rarr; Kiểm tra thông tin mẫu &rarr; Nhấn <strong>Import products</strong>.
               </p>
             </div>
           </div>
@@ -1176,10 +1564,8 @@ CÁC BƯỚC IMPORT:
               <p>Mở terminal tại thư mục dự án và chạy các lệnh sau:</p>
               <div style={{ position: 'relative' }}>
                 <pre className="code-snippet">
-{`git init
-git add .
-git commit -m "feat: shopify store scraper and csv exporter"
-# Tạo repo mới trên github.com và chạy lệnh liên kết:
+{`git add .
+git commit -m "feat: add collection selector and default collection column"
 git remote add origin https://github.com/<username>/craw-shopify.git
 git branch -M main
 git push -u origin main`}
@@ -1203,7 +1589,7 @@ git push -u origin main`}
                   }}
                   onClick={() =>
                     copyToClipboard(
-                      `git init\ngit add .\ngit commit -m "feat: shopify store scraper"\ngit branch -M main`,
+                      `git add .\ngit commit -m "feat: add collection selector and default collection column"\ngit push -u origin main`,
                       'git'
                     )
                   }
@@ -1220,47 +1606,10 @@ git push -u origin main`}
             <div className="step-content">
               <h4>Import vào Vercel</h4>
               <p>
-                1. Truy cập <a href="https://vercel.com" target="_blank" rel="noreferrer" style={{ color: '#38bdf8' }}>vercel.com</a> và đăng nhập bằng tài khoản GitHub của bạn.<br />
-                2. Nhấp vào nút <strong>&quot;Add New...&quot;</strong> &rarr; <strong>&quot;Project&quot;</strong>.<br />
-                3. Chọn kho lưu trữ <strong>craw-shopify</strong> vừa đẩy lên và bấm <strong>&quot;Import&quot;</strong>.<br />
-                4. Vercel sẽ tự động phát hiện Framework là <strong>Next.js</strong>. Không cần chỉnh sửa biến môi trường.<br />
-                5. Nhấn <strong>&quot;Deploy&quot;</strong> và đợi khoảng 1 phút!
+                1. Truy cập <a href="https://vercel.com" target="_blank" rel="noreferrer" style={{ color: '#38bdf8' }}>vercel.com</a> và đăng nhập bằng tài khoản GitHub.<br />
+                2. Nhấp vào <strong>&quot;Add New...&quot;</strong> &rarr; <strong>&quot;Project&quot;</strong> &rarr; chọn <strong>craw-shopify</strong> &rarr; <strong>&quot;Deploy&quot;</strong>.<br />
+                3. Sau khoảng 1 phút, bạn sẽ nhận được đường link website trực tuyến!
               </p>
-            </div>
-          </div>
-
-          <div className="guide-step">
-            <div className="step-number">3</div>
-            <div className="step-content">
-              <h4>Hoặc Deploy nhanh bằng Vercel CLI (1 dòng lệnh)</h4>
-              <div style={{ position: 'relative' }}>
-                <pre className="code-snippet">
-{`npm install -g vercel
-vercel`}
-                </pre>
-                <button
-                  type="button"
-                  style={{
-                    position: 'absolute',
-                    top: '12px',
-                    right: '12px',
-                    background: 'rgba(255,255,255,0.1)',
-                    border: '1px solid var(--border-subtle)',
-                    borderRadius: '4px',
-                    color: '#fff',
-                    padding: '4px 8px',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                    fontSize: '11px',
-                  }}
-                  onClick={() => copyToClipboard(`npx vercel`, 'cli')}
-                >
-                  {copiedText === 'cli' ? <Check size={12} color="#10b981" /> : <Copy size={12} />}
-                  <span>{copiedText === 'cli' ? 'Đã sao chép' : 'Copy'}</span>
-                </button>
-              </div>
             </div>
           </div>
         </div>

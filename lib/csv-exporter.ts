@@ -15,7 +15,7 @@ export function escapeCsvCell(val: unknown): string {
 /**
  * Normalizes tags from array or string into comma-separated string
  */
-function normalizeTags(tags: string | string[], extraTag?: string): string {
+function normalizeTags(tags: string | string[], extraTag?: string, extraCollections?: string[]): string {
   let tagList: string[] = [];
   if (Array.isArray(tags)) {
     tagList = tags.map((t) => t.trim()).filter(Boolean);
@@ -30,6 +30,15 @@ function normalizeTags(tags: string | string[], extraTag?: string): string {
     const cleanExtra = extraTag.trim();
     if (!tagList.includes(cleanExtra)) {
       tagList.push(cleanExtra);
+    }
+  }
+
+  if (extraCollections && extraCollections.length > 0) {
+    for (const col of extraCollections) {
+      const cleanCol = col.trim();
+      if (cleanCol && !tagList.includes(cleanCol)) {
+        tagList.push(cleanCol);
+      }
     }
   }
 
@@ -50,7 +59,7 @@ function calculatePrice(rawPrice: string | null | undefined, multiplier: number)
 /**
  * Standard Shopify Product Import CSV headers
  */
-export const SHOPIFY_PRODUCT_HEADERS = [
+export const SHOPIFY_PRODUCT_HEADERS_BASE = [
   'Handle',
   'Title',
   'Body (HTML)',
@@ -58,6 +67,7 @@ export const SHOPIFY_PRODUCT_HEADERS = [
   'Product Category',
   'Type',
   'Tags',
+  'Collection',
   'Published',
   'Option1 Name',
   'Option1 Value',
@@ -104,7 +114,13 @@ export const SHOPIFY_PRODUCT_HEADERS = [
  * Converts an array of Shopify products into the official Shopify Product Import CSV format.
  */
 export function generateShopifyProductCsv(products: ShopifyProduct[], config: ExportConfig): string {
-  const rows: string[][] = [SHOPIFY_PRODUCT_HEADERS];
+  const includeCollection = config.includeCollectionColumn !== false;
+  
+  const headers = includeCollection
+    ? SHOPIFY_PRODUCT_HEADERS_BASE
+    : SHOPIFY_PRODUCT_HEADERS_BASE.filter((h) => h !== 'Collection');
+
+  const rows: string[][] = [headers];
 
   for (const product of products) {
     const handle = product.handle || '';
@@ -112,7 +128,12 @@ export function generateShopifyProductCsv(products: ShopifyProduct[], config: Ex
     const bodyHtml = product.body_html || '';
     const vendor = config.vendorOverride ? config.vendorOverride : (product.vendor || '');
     const productType = product.product_type || '';
-    const tags = normalizeTags(product.tags, config.customTag);
+    const collectionVal = product.collections && product.collections.length > 0 ? product.collections.join(', ') : '';
+    const tags = normalizeTags(
+      product.tags,
+      config.customTag,
+      config.autoAddCollectionToTags ? product.collections : undefined
+    );
     const published = 'true';
     const status = config.status === 'original' ? (product.status || 'active') : config.status;
 
@@ -174,6 +195,7 @@ export function generateShopifyProductCsv(products: ShopifyProduct[], config: Ex
         '', // Product Category
         isFirstRow ? productType : '', // Type
         isFirstRow ? tags : '', // Tags
+        ...(includeCollection ? [isFirstRow ? collectionVal : ''] : []), // Collection
         isFirstRow ? published : '', // Published
         isFirstRow ? option1Name : '', // Option1 Name
         variant ? opt1Val : '', // Option1 Value
