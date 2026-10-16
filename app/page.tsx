@@ -8,7 +8,6 @@ import {
   FolderArchive,
   Layers,
   Sparkles,
-  Settings,
   ChevronDown,
   ChevronUp,
   Play,
@@ -25,6 +24,11 @@ import {
   SquareDashed,
   RotateCcw,
   SlidersHorizontal,
+  ArrowRight,
+  ShieldCheck,
+  Tag,
+  Store,
+  FileText,
 } from 'lucide-react';
 import JSZip from 'jszip';
 import {
@@ -82,7 +86,7 @@ export default function HomePage() {
     vendorOverride: '',
     defaultInventoryQty: 100,
     includeImages: true,
-    includeCollectionColumn: true, // Default: includes collection column as requested!
+    includeCollectionColumn: true, // Default: includes collection column
     autoAddCollectionToTags: false,
   });
   const [fetchCollectionsAlso, setFetchCollectionsAlso] = useState(true);
@@ -130,7 +134,6 @@ export default function HomePage() {
 
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  // Copy helper
   const copyToClipboard = (text: string, id: string) => {
     navigator.clipboard.writeText(text);
     setCopiedText(id);
@@ -243,7 +246,6 @@ export default function HomePage() {
 
     try {
       if (collectionMode === 'custom') {
-        // Mode: Crawl Selected Collections
         const selectedCols = discoveredCollections.length > 0
           ? discoveredCollections.filter((c) => selectedCollectionHandles.includes(c.handle))
           : selectedCollectionHandles.map((h) => ({ id: h, handle: h, title: h } as ShopifyCollection));
@@ -335,7 +337,6 @@ export default function HomePage() {
           }
         }
       } else {
-        // Mode: Crawl All Store Products
         addLog(`Bắt đầu cào Toàn Bộ Store từ ${storeDomain}...`);
 
         if (fetchCollectionsAlso && loadedCollections.length === 0) {
@@ -608,61 +609,71 @@ CÁC BƯỚC IMPORT:
   }, [products, searchQuery, selectedVendor]);
 
   return (
-    <div className="max-w-7xl mx-auto px-4 py-8 space-y-8">
-      {/* Header */}
-      <header className="flex flex-col md:flex-row md:items-center justify-between pb-6 border-b border-border/60 gap-4">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+      {/* Top Navigation & App Branding */}
+      <header className="flex flex-col md:flex-row md:items-center justify-between pb-6 border-b border-border/70 gap-4">
         <div>
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-primary/10 border border-primary/20 text-xs font-semibold text-primary mb-3">
             <Sparkles className="h-3.5 w-3.5" />
-            <span>Shopify Harvester with shadcn/ui & Tailwind</span>
+            <span>Shopify Data Studio & CSV Exporter</span>
           </div>
-          <h1 className="text-3xl md:text-4xl font-extrabold tracking-tight bg-gradient-to-r from-white via-slate-200 to-slate-400 bg-clip-text text-transparent">
+          <h1 className="text-3xl md:text-4xl font-extrabold tracking-tight text-foreground">
             Shopify <span className="bg-gradient-to-r from-indigo-400 via-purple-400 to-pink-400 bg-clip-text text-transparent">Store Harvester</span>
           </h1>
-          <p className="text-sm md:text-base text-muted-foreground mt-1.5 max-w-2xl">
-            Tải toàn bộ sản phẩm hoặc tùy chọn theo Collections — Tự động tích hợp cột <strong>Collection</strong> vào CSV chuẩn để nhập trực tiếp vào Shopify Admin.
+          <p className="text-sm text-muted-foreground mt-1.5 max-w-2xl leading-relaxed">
+            Công cụ tải và xuất toàn bộ sản phẩm hoặc tùy chọn theo Collections — Tự động tích hợp cột <strong>Collection</strong> vào file CSV chuẩn 100% để import trực tiếp vào Shopify Admin.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="outline" className="gap-1.5 py-1.5 px-3 bg-card/60 border-border/60">
+          <Badge variant="outline" className="gap-1.5 py-1.5 px-3 bg-card/60 border-border/70">
             <Rocket className="h-3.5 w-3.5 text-emerald-400" />
-            <span>Vercel Ready</span>
+            <span>Vercel Deploy Ready</span>
           </Badge>
-          <Badge variant="outline" className="gap-1.5 py-1.5 px-3 bg-card/60 border-border/60">
+          <Badge variant="outline" className="gap-1.5 py-1.5 px-3 bg-card/60 border-border/70">
             <FileSpreadsheet className="h-3.5 w-3.5 text-sky-400" />
-            <span>Có Cột Collection</span>
+            <span>Cột Collection Mặc Định</span>
           </Badge>
-          <Badge variant="outline" className="gap-1.5 py-1.5 px-3 bg-card/60 border-border/60">
-            <CheckCircle2 className="h-3.5 w-3.5 text-purple-400" />
-            <span>Chuẩn Shopify CSV</span>
+          <Badge variant="outline" className="gap-1.5 py-1.5 px-3 bg-card/60 border-border/70">
+            <ShieldCheck className="h-3.5 w-3.5 text-purple-400" />
+            <span>Chuẩn Shopify Import</span>
           </Badge>
         </div>
       </header>
 
-      {/* Main Input Card */}
-      <Card className="border-border/70 shadow-lg shadow-black/20">
-        <CardContent className="p-6 md:p-8 space-y-6">
-          <div className="space-y-3">
-            <div className="flex items-center justify-between text-sm font-semibold">
-              <label htmlFor="url-input" className="text-foreground flex items-center gap-2">
-                <span>Nhập URL của Cửa hàng hoặc Bộ sưu tập Shopify:</span>
-              </label>
-              {parsedUrl.isValid && (
-                <span className="text-xs text-sky-400 font-medium">
-                  Host: <strong>{parsedUrl.baseUrl}</strong>
-                </span>
-              )}
+      {/* STEP 1: Source & Collection Studio */}
+      <Card className="border-border/70 bg-card/90 shadow-xl">
+        <CardHeader className="pb-4 border-b border-border/40">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <span className="flex items-center justify-center h-6 w-6 rounded-full bg-primary text-primary-foreground text-xs font-bold">
+                1
+              </span>
+              <CardTitle className="text-lg font-bold text-foreground">
+                Nguồn Dữ Liệu & Bộ Sưu Tập (Source & Collections)
+              </CardTitle>
             </div>
+            {parsedUrl.isValid && (
+              <Badge variant="info" className="text-xs px-2.5 py-1 font-mono">
+                {parsedUrl.baseUrl}
+              </Badge>
+            )}
+          </div>
+          <CardDescription className="text-xs text-muted-foreground mt-1">
+            Nhập địa chỉ website Shopify hoặc link một Collection cụ thể để bắt đầu khám phá và cào dữ liệu.
+          </CardDescription>
+        </CardHeader>
 
+        <CardContent className="p-6 space-y-6">
+          <div className="space-y-3">
             <div className="flex flex-col sm:flex-row gap-3">
               <div className="relative flex-1">
                 <Globe className="absolute left-3.5 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground pointer-events-none" />
                 <Input
                   id="url-input"
                   type="text"
-                  placeholder="VD: https://gymshark.com hoặc https://store.myshopify.com/collections/frontpage"
-                  className="pl-11 h-12 text-base bg-secondary/40 border-border/70 focus-visible:ring-primary"
+                  placeholder="VD: https://allbirds.com hoặc https://store.myshopify.com/collections/frontpage"
+                  className="pl-11 h-12 text-sm md:text-base bg-secondary/30 border-border/80 focus-visible:ring-primary font-mono"
                   value={urlInput}
                   onChange={(e) => handleUrlChange(e.target.value)}
                   disabled={isCrawling}
@@ -675,7 +686,7 @@ CÁC BƯỚC IMPORT:
                 size="lg"
                 onClick={handleScanCollections}
                 disabled={!parsedUrl.isValid || isScanningCollections || isCrawling}
-                className="h-12 px-5 gap-2 border border-border/60 whitespace-nowrap"
+                className="h-12 px-6 gap-2 border border-border/70 whitespace-nowrap font-semibold shadow-sm"
               >
                 {isScanningCollections ? (
                   <>
@@ -693,10 +704,10 @@ CÁC BƯỚC IMPORT:
 
             {/* Quick Presets */}
             <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
-              <span className="text-muted-foreground">Mẫu thử nhanh:</span>
+              <span className="text-muted-foreground font-medium">Mẫu kiểm tra nhanh:</span>
               <button
                 type="button"
-                className="px-2.5 py-1 rounded-md bg-secondary/50 hover:bg-secondary text-muted-foreground hover:text-foreground border border-border/40 transition-colors"
+                className="px-3 py-1 rounded-full bg-secondary/60 hover:bg-secondary text-muted-foreground hover:text-foreground border border-border/50 transition-colors"
                 onClick={() => handleUrlChange('https://allbirds.com')}
                 disabled={isCrawling}
               >
@@ -704,7 +715,7 @@ CÁC BƯỚC IMPORT:
               </button>
               <button
                 type="button"
-                className="px-2.5 py-1 rounded-md bg-secondary/50 hover:bg-secondary text-muted-foreground hover:text-foreground border border-border/40 transition-colors"
+                className="px-3 py-1 rounded-full bg-secondary/60 hover:bg-secondary text-muted-foreground hover:text-foreground border border-border/50 transition-colors"
                 onClick={() => handleUrlChange('https://gymshark.com')}
                 disabled={isCrawling}
               >
@@ -712,7 +723,7 @@ CÁC BƯỚC IMPORT:
               </button>
               <button
                 type="button"
-                className="px-2.5 py-1 rounded-md bg-secondary/50 hover:bg-secondary text-muted-foreground hover:text-foreground border border-border/40 transition-colors"
+                className="px-3 py-1 rounded-full bg-secondary/60 hover:bg-secondary text-muted-foreground hover:text-foreground border border-border/50 transition-colors"
                 onClick={() => handleUrlChange('https://shop.fender.com/collections/electric-guitars')}
                 disabled={isCrawling}
               >
@@ -721,26 +732,26 @@ CÁC BƯỚC IMPORT:
             </div>
           </div>
 
-          {/* Target Detection Banner */}
+          {/* Detection Alert Banner */}
           {parsedUrl.isValid && (
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between p-4 rounded-lg bg-sky-500/10 border border-sky-500/25 gap-3 text-sm">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between p-4 rounded-xl bg-sky-950/20 border border-sky-500/30 gap-3 text-sm">
               <div className="flex items-center gap-2.5 text-sky-300 font-medium">
-                <Package className="h-4 w-4 shrink-0 text-sky-400" />
+                <Store className="h-4 w-4 shrink-0 text-sky-400" />
                 <span>
                   {parsedUrl.type === 'collection'
-                    ? `Phát hiện URL Bộ sưu tập: "${collectionHandle || parsedUrl.collectionHandle}"`
-                    : 'Đã nhận diện Store Shopify hợp lệ'}
+                    ? `Phát hiện URL Bộ sưu tập mục tiêu: "${collectionHandle || parsedUrl.collectionHandle}"`
+                    : 'Đã nhận diện Store Shopify hợp lệ. Sẵn sàng cào toàn bộ hoặc theo Collection.'}
                 </span>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 <Button
                   type="button"
                   size="sm"
                   variant={collectionMode === 'all' ? 'default' : 'outline'}
                   onClick={() => setCollectionMode('all')}
                   disabled={isCrawling}
-                  className="rounded-full text-xs h-7 px-3"
+                  className="rounded-full text-xs h-8 px-4"
                 >
                   Tải Toàn Bộ Store
                 </Button>
@@ -755,7 +766,7 @@ CÁC BƯỚC IMPORT:
                     }
                   }}
                   disabled={isCrawling}
-                  className="rounded-full text-xs h-7 px-3"
+                  className="rounded-full text-xs h-8 px-4"
                 >
                   Tải Theo Collection {discoveredCollections.length > 0 && `(${selectedCollectionHandles.length}/${discoveredCollections.length})`}
                 </Button>
@@ -765,17 +776,17 @@ CÁC BƯỚC IMPORT:
 
           {/* Collection Selector Panel */}
           {(discoveredCollections.length > 0 || collectionMode === 'custom') && (
-            <div className="p-4 md:p-5 rounded-lg border border-border/80 bg-secondary/20 space-y-4">
+            <div className="p-5 rounded-xl border border-border/80 bg-secondary/15 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-center gap-2 text-sm font-bold text-foreground">
                   <Layers className="h-4 w-4 text-purple-400" />
-                  <span>Bộ sưu tập ({discoveredCollections.length} collections tìm thấy)</span>
+                  <span>Danh sách Bộ sưu tập ({discoveredCollections.length} collections tìm thấy)</span>
                 </div>
 
-                <div className="inline-flex rounded-lg border border-border/60 bg-background/50 p-1 text-xs">
+                <div className="inline-flex rounded-lg border border-border/70 bg-background/60 p-1 text-xs">
                   <button
                     type="button"
-                    className={`px-3 py-1 rounded-md font-medium transition-colors ${
+                    className={`px-3 py-1.5 rounded-md font-medium transition-all ${
                       collectionMode === 'all'
                         ? 'bg-primary text-primary-foreground shadow-sm'
                         : 'text-muted-foreground hover:text-foreground'
@@ -787,7 +798,7 @@ CÁC BƯỚC IMPORT:
                   </button>
                   <button
                     type="button"
-                    className={`px-3 py-1 rounded-md font-medium transition-colors ${
+                    className={`px-3 py-1.5 rounded-md font-medium transition-all ${
                       collectionMode === 'custom'
                         ? 'bg-primary text-primary-foreground shadow-sm'
                         : 'text-muted-foreground hover:text-foreground'
@@ -807,10 +818,10 @@ CÁC BƯỚC IMPORT:
                       <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                       <Input
                         type="text"
-                        placeholder="Tìm lọc bộ sưu tập theo tên..."
+                        placeholder="Lọc nhanh bộ sưu tập theo tên..."
                         value={collectionSearchQuery}
                         onChange={(e) => setCollectionSearchQuery(e.target.value)}
-                        className="pl-9 h-9 text-xs bg-background/60"
+                        className="pl-9 h-9 text-xs bg-background/80"
                       />
                     </div>
 
@@ -821,7 +832,7 @@ CÁC BƯỚC IMPORT:
                         size="sm"
                         onClick={handleSelectAllCollections}
                         disabled={isCrawling}
-                        className="text-xs h-9 gap-1.5"
+                        className="text-xs h-9 gap-1.5 border-border/80"
                       >
                         <CheckSquare className="h-3.5 w-3.5" />
                         <span>Chọn tất cả ({discoveredCollections.length})</span>
@@ -832,7 +843,7 @@ CÁC BƯỚC IMPORT:
                         size="sm"
                         onClick={handleDeselectAllCollections}
                         disabled={isCrawling}
-                        className="text-xs h-9 gap-1.5"
+                        className="text-xs h-9 gap-1.5 border-border/80"
                       >
                         <SquareDashed className="h-3.5 w-3.5" />
                         <span>Bỏ chọn</span>
@@ -840,18 +851,18 @@ CÁC BƯỚC IMPORT:
                     </div>
                   </div>
 
-                  {/* Collections Grid */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-80 overflow-y-auto pr-1">
+                  {/* Collections Cards Grid */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 max-h-80 overflow-y-auto pr-1">
                     {filteredDiscoveredCollections.map((col) => {
                       const isSelected = selectedCollectionHandles.includes(col.handle);
                       return (
                         <div
                           key={col.handle}
                           onClick={() => !isCrawling && handleToggleCollection(col.handle)}
-                          className={`flex items-center gap-3 p-3 rounded-lg border transition-all cursor-pointer select-none text-left ${
+                          className={`flex items-center gap-3 p-3.5 rounded-xl border transition-all cursor-pointer select-none text-left ${
                             isSelected
-                              ? 'bg-primary/10 border-primary/50 shadow-sm shadow-primary/10'
-                              : 'bg-card/50 border-border/40 hover:bg-card hover:border-border/80'
+                              ? 'bg-primary/10 border-primary/60 shadow-md shadow-primary/10'
+                              : 'bg-card/70 border-border/50 hover:bg-card hover:border-border/90'
                           }`}
                         >
                           <Checkbox
@@ -865,11 +876,11 @@ CÁC BƯỚC IMPORT:
                             <img
                               src={col.image.src}
                               alt={col.title}
-                              className="h-10 w-10 rounded-md object-cover bg-secondary shrink-0"
+                              className="h-10 w-10 rounded-lg object-cover bg-secondary shrink-0 border border-border/40"
                               loading="lazy"
                             />
                           ) : (
-                            <div className="h-10 w-10 rounded-md bg-secondary/80 flex items-center justify-center text-xs text-muted-foreground shrink-0">
+                            <div className="h-10 w-10 rounded-lg bg-secondary/80 flex items-center justify-center text-xs text-muted-foreground shrink-0 border border-border/40">
                               📁
                             </div>
                           )}
@@ -884,7 +895,7 @@ CÁC BƯỚC IMPORT:
                           </div>
 
                           {col.products_count != null && (
-                            <Badge variant="info" className="text-[10px] shrink-0 font-bold px-1.5 py-0.5">
+                            <Badge variant="info" className="text-[10px] shrink-0 font-bold px-2 py-0.5">
                               {col.products_count} sp
                             </Badge>
                           )}
@@ -896,240 +907,273 @@ CÁC BƯỚC IMPORT:
               )}
             </div>
           )}
+        </CardContent>
+      </Card>
 
-          {/* Advanced Settings Drawer */}
-          <div className="pt-1">
+      {/* STEP 2: Configuration & Execution Center */}
+      <Card className="border-border/70 bg-card/90 shadow-xl">
+        <CardHeader className="pb-4 border-b border-border/40">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <span className="flex items-center justify-center h-6 w-6 rounded-full bg-primary text-primary-foreground text-xs font-bold">
+                2
+              </span>
+              <CardTitle className="text-lg font-bold text-foreground">
+                Cấu Hình Xuất & Thao Tác Cào Dữ Liệu
+              </CardTitle>
+            </div>
             <Button
               type="button"
               variant="ghost"
               size="sm"
               onClick={() => setIsAdvancedOpen(!isAdvancedOpen)}
-              className="gap-2 text-xs font-semibold text-muted-foreground hover:text-foreground p-0 h-auto"
+              className="gap-2 text-xs font-medium text-muted-foreground hover:text-foreground"
             >
-              <SlidersHorizontal className="h-4 w-4 text-primary" />
-              <span>Cài đặt nâng cao (Cột Collection trong CSV, số lượng, giá bán, tag...)</span>
-              {isAdvancedOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+              <SlidersHorizontal className="h-3.5 w-3.5 text-primary" />
+              <span>{isAdvancedOpen ? 'Thu gọn cài đặt' : 'Mở cài đặt nâng cao'}</span>
+              {isAdvancedOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
             </Button>
+          </div>
+          <CardDescription className="text-xs text-muted-foreground mt-1">
+            Thiết lập tùy chọn giá bán, trạng thái, thẻ tag và kiểm soát tiến trình cào dữ liệu thời gian thực.
+          </CardDescription>
+        </CardHeader>
 
-            {isAdvancedOpen && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 p-5 mt-3 rounded-lg border border-border/60 bg-secondary/20">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                    Giới hạn số sản phẩm
-                  </label>
-                  <select
-                    className="w-full h-9 rounded-md border border-input bg-background/80 px-3 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
-                    value={maxProductsLimit}
-                    onChange={(e) =>
-                      setMaxProductsLimit(e.target.value === 'all' ? 'all' : parseInt(e.target.value, 10))
-                    }
-                    disabled={isCrawling}
-                  >
-                    <option value="all">Không giới hạn (Toàn bộ)</option>
-                    <option value="50">50 sản phẩm đầu</option>
-                    <option value="100">100 sản phẩm đầu</option>
-                    <option value="250">250 sản phẩm đầu (1 trang)</option>
-                    <option value="500">500 sản phẩm</option>
-                    <option value="1000">1000 sản phẩm</option>
-                  </select>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                    Trạng thái khi Import
-                  </label>
-                  <select
-                    className="w-full h-9 rounded-md border border-input bg-background/80 px-3 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
-                    value={exportConfig.status}
-                    onChange={(e) =>
-                      setExportConfig({ ...exportConfig, status: e.target.value as 'active' | 'draft' | 'original' })
-                    }
-                  >
-                    <option value="active">Active (Khả dụng & bán ngay)</option>
-                    <option value="draft">Draft (Bản nháp kiểm duyệt)</option>
-                    <option value="original">Giữ nguyên gốc</option>
-                  </select>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                    Hệ số giá (Price Markup)
-                  </label>
-                  <Input
-                    type="number"
-                    step="0.05"
-                    min="0.1"
-                    className="h-9 text-xs"
-                    value={exportConfig.priceMultiplier}
-                    onChange={(e) =>
-                      setExportConfig({ ...exportConfig, priceMultiplier: parseFloat(e.target.value) || 1.0 })
-                    }
-                    placeholder="VD: 1.0 (gốc), 1.2 (+20%)"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                    Thêm Tag tùy chỉnh
-                  </label>
-                  <Input
-                    type="text"
-                    className="h-9 text-xs"
-                    value={exportConfig.customTag}
-                    onChange={(e) => setExportConfig({ ...exportConfig, customTag: e.target.value })}
-                    placeholder="VD: imported-2026, dropship"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                    Ghi đè Vendor
-                  </label>
-                  <Input
-                    type="text"
-                    className="h-9 text-xs"
-                    value={exportConfig.vendorOverride}
-                    onChange={(e) => setExportConfig({ ...exportConfig, vendorOverride: e.target.value })}
-                    placeholder="Để trống để giữ vendor gốc"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                    Tồn kho mặc định (Qty)
-                  </label>
-                  <Input
-                    type="number"
-                    className="h-9 text-xs"
-                    value={exportConfig.defaultInventoryQty}
-                    onChange={(e) =>
-                      setExportConfig({ ...exportConfig, defaultInventoryQty: parseInt(e.target.value, 10) || 100 })
-                    }
-                    placeholder="100"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                    Độ trễ mỗi trang (Delay)
-                  </label>
-                  <select
-                    className="w-full h-9 rounded-md border border-input bg-background/80 px-3 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
-                    value={requestDelay}
-                    onChange={(e) => setRequestDelay(parseInt(e.target.value, 10))}
-                    disabled={isCrawling}
-                  >
-                    <option value="200">200ms (Nhanh)</option>
-                    <option value="400">400ms (An toàn - khuyên dùng)</option>
-                    <option value="800">800ms (Tránh Rate Limit)</option>
-                  </select>
-                </div>
-
-                <div className="sm:col-span-2 lg:col-span-4 pt-2 space-y-2.5 border-t border-border/40">
-                  <label className="flex items-center gap-2.5 text-xs font-semibold text-sky-400 cursor-pointer">
-                    <Checkbox
-                      checked={exportConfig.includeCollectionColumn}
-                      onCheckedChange={(c) => setExportConfig({ ...exportConfig, includeCollectionColumn: !!c })}
-                    />
-                    <span>Mặc định thêm cột &quot;Collection&quot; trong file CSV để tự động thêm bộ sưu tập khi import</span>
-                  </label>
-
-                  <label className="flex items-center gap-2.5 text-xs text-muted-foreground hover:text-foreground cursor-pointer">
-                    <Checkbox
-                      checked={exportConfig.autoAddCollectionToTags}
-                      onCheckedChange={(c) => setExportConfig({ ...exportConfig, autoAddCollectionToTags: !!c })}
-                    />
-                    <span>Tự động thêm tên Collection vào trường Tags sản phẩm (cho Shopify Smart Collections)</span>
-                  </label>
-
-                  <label className="flex items-center gap-2.5 text-xs text-muted-foreground hover:text-foreground cursor-pointer">
-                    <Checkbox
-                      checked={fetchCollectionsAlso}
-                      onCheckedChange={(c) => setFetchCollectionsAlso(!!c)}
-                      disabled={isCrawling}
-                    />
-                    <span>Tải danh sách Collections khi cào toàn bộ store</span>
-                  </label>
-
-                  <label className="flex items-center gap-2.5 text-xs text-muted-foreground hover:text-foreground cursor-pointer">
-                    <Checkbox
-                      checked={exportConfig.includeImages}
-                      onCheckedChange={(c) => setExportConfig({ ...exportConfig, includeImages: !!c })}
-                    />
-                    <span>Kèm đường dẫn tất cả ảnh sản phẩm</span>
-                  </label>
-                </div>
+        <CardContent className="p-6 space-y-6">
+          {/* Advanced Drawer Form */}
+          {isAdvancedOpen && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 p-5 rounded-xl border border-border/70 bg-secondary/15">
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                  Giới hạn số sản phẩm
+                </label>
+                <select
+                  className="w-full h-9 rounded-md border border-input bg-background/80 px-3 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+                  value={maxProductsLimit}
+                  onChange={(e) =>
+                    setMaxProductsLimit(e.target.value === 'all' ? 'all' : parseInt(e.target.value, 10))
+                  }
+                  disabled={isCrawling}
+                >
+                  <option value="all">Không giới hạn (Toàn bộ)</option>
+                  <option value="50">50 sản phẩm đầu</option>
+                  <option value="100">100 sản phẩm đầu</option>
+                  <option value="250">250 sản phẩm đầu (1 trang)</option>
+                  <option value="500">500 sản phẩm</option>
+                  <option value="1000">1000 sản phẩm</option>
+                </select>
               </div>
-            )}
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                  Trạng thái khi Import
+                </label>
+                <select
+                  className="w-full h-9 rounded-md border border-input bg-background/80 px-3 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+                  value={exportConfig.status}
+                  onChange={(e) =>
+                    setExportConfig({ ...exportConfig, status: e.target.value as 'active' | 'draft' | 'original' })
+                  }
+                >
+                  <option value="active">Active (Khả dụng & bán ngay)</option>
+                  <option value="draft">Draft (Bản nháp kiểm duyệt)</option>
+                  <option value="original">Giữ nguyên gốc</option>
+                </select>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                  Hệ số giá (Price Markup)
+                </label>
+                <Input
+                  type="number"
+                  step="0.05"
+                  min="0.1"
+                  className="h-9 text-xs"
+                  value={exportConfig.priceMultiplier}
+                  onChange={(e) =>
+                    setExportConfig({ ...exportConfig, priceMultiplier: parseFloat(e.target.value) || 1.0 })
+                  }
+                  placeholder="VD: 1.0 (gốc), 1.2 (+20%)"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                  Thêm Tag tùy chỉnh
+                </label>
+                <Input
+                  type="text"
+                  className="h-9 text-xs"
+                  value={exportConfig.customTag}
+                  onChange={(e) => setExportConfig({ ...exportConfig, customTag: e.target.value })}
+                  placeholder="VD: imported-2026, dropship"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                  Ghi đè Vendor
+                </label>
+                <Input
+                  type="text"
+                  className="h-9 text-xs"
+                  value={exportConfig.vendorOverride}
+                  onChange={(e) => setExportConfig({ ...exportConfig, vendorOverride: e.target.value })}
+                  placeholder="Để trống để giữ vendor gốc"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                  Tồn kho mặc định (Qty)
+                </label>
+                <Input
+                  type="number"
+                  className="h-9 text-xs"
+                  value={exportConfig.defaultInventoryQty}
+                  onChange={(e) =>
+                    setExportConfig({ ...exportConfig, defaultInventoryQty: parseInt(e.target.value, 10) || 100 })
+                  }
+                  placeholder="100"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                  Độ trễ mỗi trang (Delay)
+                </label>
+                <select
+                  className="w-full h-9 rounded-md border border-input bg-background/80 px-3 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+                  value={requestDelay}
+                  onChange={(e) => setRequestDelay(parseInt(e.target.value, 10))}
+                  disabled={isCrawling}
+                >
+                  <option value="200">200ms (Nhanh)</option>
+                  <option value="400">400ms (An toàn - khuyên dùng)</option>
+                  <option value="800">800ms (Tránh Rate Limit)</option>
+                </select>
+              </div>
+
+              {/* Crucial Collection Options */}
+              <div className="sm:col-span-2 lg:col-span-4 pt-3 space-y-2.5 border-t border-border/50">
+                <label className="flex items-center gap-2.5 text-xs font-bold text-sky-400 cursor-pointer">
+                  <Checkbox
+                    checked={exportConfig.includeCollectionColumn}
+                    onCheckedChange={(c) => setExportConfig({ ...exportConfig, includeCollectionColumn: !!c })}
+                  />
+                  <span>Mặc định thêm cột &quot;Collection&quot; trong file CSV để tự động thêm bộ sưu tập khi import</span>
+                </label>
+
+                <label className="flex items-center gap-2.5 text-xs text-muted-foreground hover:text-foreground cursor-pointer">
+                  <Checkbox
+                    checked={exportConfig.autoAddCollectionToTags}
+                    onCheckedChange={(c) => setExportConfig({ ...exportConfig, autoAddCollectionToTags: !!c })}
+                  />
+                  <span>Tự động thêm tên Collection vào trường Tags sản phẩm (cho Shopify Smart Collections)</span>
+                </label>
+
+                <label className="flex items-center gap-2.5 text-xs text-muted-foreground hover:text-foreground cursor-pointer">
+                  <Checkbox
+                    checked={fetchCollectionsAlso}
+                    onCheckedChange={(c) => setFetchCollectionsAlso(!!c)}
+                    disabled={isCrawling}
+                  />
+                  <span>Tải danh sách Collections khi cào toàn bộ store</span>
+                </label>
+
+                <label className="flex items-center gap-2.5 text-xs text-muted-foreground hover:text-foreground cursor-pointer">
+                  <Checkbox
+                    checked={exportConfig.includeImages}
+                    onCheckedChange={(c) => setExportConfig({ ...exportConfig, includeImages: !!c })}
+                  />
+                  <span>Kèm đường dẫn tất cả ảnh sản phẩm</span>
+                </label>
+              </div>
+            </div>
+          )}
+
+          {/* Primary Action Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
+            <div className="flex flex-wrap items-center gap-3">
+              {!isCrawling ? (
+                <Button
+                  type="button"
+                  variant="gradient"
+                  size="lg"
+                  onClick={handleStartCrawl}
+                  disabled={!parsedUrl.isValid}
+                  className="gap-2.5 h-12 px-8 text-sm font-bold shadow-lg shadow-indigo-500/25"
+                >
+                  <Play className="h-4 w-4 fill-current" />
+                  <span>
+                    {collectionMode === 'custom'
+                      ? `Bắt đầu cào ${selectedCollectionHandles.length} Collection đã chọn`
+                      : 'Bắt đầu cào Toàn Bộ Store'}
+                  </span>
+                  <ArrowRight className="h-4 w-4 ml-1 opacity-80" />
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="lg"
+                  onClick={handleStopCrawl}
+                  className="gap-2 h-12 px-8 text-sm font-bold shadow-lg shadow-destructive/25"
+                >
+                  <Square className="h-4 w-4 fill-current" />
+                  <span>Dừng cào dữ liệu</span>
+                </Button>
+              )}
+
+              {products.length > 0 && !isCrawling && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="lg"
+                  onClick={() => {
+                    setProducts([]);
+                    setLogs([]);
+                    setProgressStatus('');
+                    setCurrentCollectionProgress('');
+                  }}
+                  className="h-12 border-border/80 text-muted-foreground hover:text-foreground"
+                >
+                  Xóa kết quả cũ
+                </Button>
+              )}
+            </div>
+
+            {/* Quick summary status */}
+            <div className="text-xs text-muted-foreground font-medium">
+              Chế độ hiện tại:{' '}
+              <strong className="text-foreground">
+                {collectionMode === 'custom' ? `${selectedCollectionHandles.length} Collection` : 'Toàn bộ store'}
+              </strong>
+            </div>
           </div>
 
-          {/* Action Buttons */}
-          <div className="flex flex-wrap items-center gap-3 pt-2">
-            {!isCrawling ? (
-              <Button
-                type="button"
-                variant="gradient"
-                size="lg"
-                onClick={handleStartCrawl}
-                disabled={!parsedUrl.isValid}
-                className="gap-2 h-12 px-7 text-sm font-bold shadow-lg shadow-indigo-500/20"
-              >
-                <Play className="h-4 w-4 fill-current" />
-                <span>
-                  {collectionMode === 'custom'
-                    ? `Bắt đầu cào ${selectedCollectionHandles.length} Collection đã chọn`
-                    : 'Bắt đầu cào Toàn Bộ Store'}
-                </span>
-              </Button>
-            ) : (
-              <Button
-                type="button"
-                variant="destructive"
-                size="lg"
-                onClick={handleStopCrawl}
-                className="gap-2 h-12 px-7 text-sm font-bold shadow-lg shadow-destructive/20"
-              >
-                <Square className="h-4 w-4 fill-current" />
-                <span>Dừng cào dữ liệu</span>
-              </Button>
-            )}
-
-            {products.length > 0 && !isCrawling && (
-              <Button
-                type="button"
-                variant="outline"
-                size="lg"
-                onClick={() => {
-                  setProducts([]);
-                  setLogs([]);
-                  setProgressStatus('');
-                  setCurrentCollectionProgress('');
-                }}
-                className="h-12 border-border/70"
-              >
-                Xóa dữ liệu cũ
-              </Button>
-            )}
-          </div>
-
-          {/* Progress bar */}
+          {/* Progress Bar & Status */}
           {(isCrawling || progressStatus) && (
-            <div className="p-4 rounded-lg bg-secondary/30 border border-border/60 space-y-2.5">
+            <div className="p-4 rounded-xl bg-secondary/30 border border-border/70 space-y-2.5">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-foreground">{progressStatus}</span>
+                <span className="font-semibold text-foreground flex items-center gap-2">
+                  {isCrawling && <RotateCcw className="h-3.5 w-3.5 animate-spin text-primary" />}
+                  {progressStatus}
+                </span>
                 <span className="font-mono text-primary font-bold">
                   {currentCollectionProgress ? currentCollectionProgress : currentPage > 0 ? `Trang: ${currentPage}` : ''}
                 </span>
               </div>
-              <Progress value={isCrawling ? 60 : 100} className="h-2" />
+              <Progress value={isCrawling ? 65 : 100} className="h-2" />
             </div>
           )}
         </CardContent>
       </Card>
 
-      {/* Stats Cards */}
+      {/* STEP 3: Metric Stat Cards */}
       <section className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <Card className="border-border/60 bg-card/60">
+        <Card className="border-border/70 bg-card/80 shadow-md">
           <CardContent className="p-5 flex items-center justify-between">
             <div>
               <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Tổng sản phẩm</p>
@@ -1138,13 +1182,13 @@ CÁC BƯỚC IMPORT:
               </h3>
               <p className="text-[11px] text-muted-foreground mt-0.5">Sản phẩm độc nhất</p>
             </div>
-            <div className="p-3 rounded-lg bg-primary/10 text-primary">
+            <div className="p-3 rounded-xl bg-primary/10 text-primary border border-primary/20">
               <Package className="h-6 w-6" />
             </div>
           </CardContent>
         </Card>
 
-        <Card className="border-border/60 bg-card/60">
+        <Card className="border-border/70 bg-card/80 shadow-md">
           <CardContent className="p-5 flex items-center justify-between">
             <div>
               <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Tổng biến thể</p>
@@ -1153,13 +1197,13 @@ CÁC BƯỚC IMPORT:
               </h3>
               <p className="text-[11px] text-muted-foreground mt-0.5">Size, màu sắc, SKU</p>
             </div>
-            <div className="p-3 rounded-lg bg-purple-500/10 text-purple-400">
+            <div className="p-3 rounded-xl bg-purple-500/10 text-purple-400 border border-purple-500/20">
               <Layers className="h-6 w-6" />
             </div>
           </CardContent>
         </Card>
 
-        <Card className="border-border/60 bg-card/60">
+        <Card className="border-border/70 bg-card/80 shadow-md">
           <CardContent className="p-5 flex items-center justify-between">
             <div>
               <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Tổng ảnh sản phẩm</p>
@@ -1168,13 +1212,13 @@ CÁC BƯỚC IMPORT:
               </h3>
               <p className="text-[11px] text-muted-foreground mt-0.5">Link ảnh gốc HD</p>
             </div>
-            <div className="p-3 rounded-lg bg-sky-500/10 text-sky-400">
+            <div className="p-3 rounded-xl bg-sky-500/10 text-sky-400 border border-sky-500/20">
               <ExternalLink className="h-6 w-6" />
             </div>
           </CardContent>
         </Card>
 
-        <Card className="border-border/60 bg-card/60">
+        <Card className="border-border/70 bg-card/80 shadow-md">
           <CardContent className="p-5 flex items-center justify-between">
             <div>
               <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Collections</p>
@@ -1183,42 +1227,42 @@ CÁC BƯỚC IMPORT:
               </h3>
               <p className="text-[11px] text-muted-foreground mt-0.5">Đã chọn: {selectedCollectionHandles.length}</p>
             </div>
-            <div className="p-3 rounded-lg bg-pink-500/10 text-pink-400">
+            <div className="p-3 rounded-xl bg-pink-500/10 text-pink-400 border border-pink-500/20">
               <FolderArchive className="h-6 w-6" />
             </div>
           </CardContent>
         </Card>
       </section>
 
-      {/* Export Action Hub */}
+      {/* STEP 4: Export Hub (Shown when products > 0) */}
       {products.length > 0 && (
-        <Card className="border-primary/40 bg-gradient-to-r from-indigo-950/30 via-purple-950/20 to-slate-900/60 shadow-xl">
-          <CardHeader className="pb-3">
-            <div className="flex items-center gap-2 text-emerald-400">
+        <Card className="border-emerald-500/40 bg-gradient-to-r from-emerald-950/20 via-card to-card shadow-2xl">
+          <CardHeader className="pb-3 border-b border-border/40">
+            <div className="flex items-center gap-2.5 text-emerald-400">
               <Download className="h-5 w-5" />
               <CardTitle className="text-lg font-bold text-foreground">
-                Khu vực tải file (Export Hub) — Có sẵn cột Collection mặc định
+                Khu Vực Tải File (Export Hub) — Đã Tự Động Gán Cột Collection
               </CardTitle>
             </div>
             <CardDescription className="text-xs text-muted-foreground">
-              Dữ liệu đã chuẩn hóa xong! File CSV chứa sẵn cột <strong>Collection</strong> tương ứng cho mỗi sản phẩm để tự động gán vào danh mục khi import vào Shopify.
+              Dữ liệu cào đã sẵn sàng! Bạn có thể tải file CSV chuẩn để nhập ngay vào Shopify, hoặc tải gói ZIP chứa đầy đủ file kèm tài liệu hướng dẫn.
             </CardDescription>
           </CardHeader>
 
-          <CardContent className="pt-2">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <CardContent className="p-6">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
               <Button
                 type="button"
                 variant="success"
                 onClick={handleExportProductCsv}
-                className="h-auto p-4 flex flex-col items-start text-left shadow-lg shadow-emerald-900/20"
+                className="h-auto p-4 flex flex-col items-start text-left shadow-lg shadow-emerald-950/40 rounded-xl"
               >
                 <div className="flex items-center gap-2 font-bold text-sm">
                   <FileSpreadsheet className="h-4 w-4" />
                   <span>Tải CSV Sản Phẩm</span>
                 </div>
-                <span className="text-[11px] opacity-90 font-normal mt-1">
-                  Có cột Collection — Chuẩn 100% Shopify Admin
+                <span className="text-[11px] opacity-90 font-normal mt-1 leading-snug">
+                  Đã có sẵn cột Collection — Chuẩn 100% Shopify Admin
                 </span>
               </Button>
 
@@ -1227,14 +1271,14 @@ CÁC BƯỚC IMPORT:
                 variant="secondary"
                 onClick={handleExportCollectionCsv}
                 disabled={discoveredCollections.length === 0 && collections.length === 0}
-                className="h-auto p-4 flex flex-col items-start text-left border border-border/70"
+                className="h-auto p-4 flex flex-col items-start text-left border border-border/80 rounded-xl"
               >
                 <div className="flex items-center gap-2 font-bold text-sm text-sky-400">
                   <Layers className="h-4 w-4" />
                   <span>Tải CSV Collections ({discoveredCollections.length || collections.length})</span>
                 </div>
-                <span className="text-[11px] text-muted-foreground font-normal mt-1">
-                  Danh mục, mô tả & banner
+                <span className="text-[11px] text-muted-foreground font-normal mt-1 leading-snug">
+                  Danh mục, mô tả & hình ảnh banner
                 </span>
               </Button>
 
@@ -1242,14 +1286,14 @@ CÁC BƯỚC IMPORT:
                 type="button"
                 variant="secondary"
                 onClick={handleExportZip}
-                className="h-auto p-4 flex flex-col items-start text-left border border-border/70"
+                className="h-auto p-4 flex flex-col items-start text-left border border-border/80 rounded-xl"
               >
                 <div className="flex items-center gap-2 font-bold text-sm text-amber-400">
                   <FolderArchive className="h-4 w-4" />
                   <span>Tải Trọn Bộ ZIP</span>
                 </div>
-                <span className="text-[11px] text-muted-foreground font-normal mt-1">
-                  Toàn bộ CSV + JSON + Hướng dẫn .txt
+                <span className="text-[11px] text-muted-foreground font-normal mt-1 leading-snug">
+                  Đóng gói tất cả CSV + JSON + Hướng dẫn .txt
                 </span>
               </Button>
 
@@ -1257,14 +1301,14 @@ CÁC BƯỚC IMPORT:
                 type="button"
                 variant="secondary"
                 onClick={handleExportRawJson}
-                className="h-auto p-4 flex flex-col items-start text-left border border-border/70"
+                className="h-auto p-4 flex flex-col items-start text-left border border-border/80 rounded-xl"
               >
                 <div className="flex items-center gap-2 font-bold text-sm text-pink-400">
-                  <FileSpreadsheet className="h-4 w-4" />
+                  <FileText className="h-4 w-4" />
                   <span>Tải Raw JSON</span>
                 </div>
-                <span className="text-[11px] text-muted-foreground font-normal mt-1">
-                  Dữ liệu JSON thô cho lập trình viên
+                <span className="text-[11px] text-muted-foreground font-normal mt-1 leading-snug">
+                  Dữ liệu thô dự phòng cho lập trình viên
                 </span>
               </Button>
             </div>
@@ -1272,39 +1316,44 @@ CÁC BƯỚC IMPORT:
         </Card>
       )}
 
-      {/* Tabs Navigation & Content */}
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-        <TabsList className="w-full justify-start h-11 bg-card/60 border border-border/60 p-1 overflow-x-auto">
-          <TabsTrigger value="products" className="text-xs md:text-sm font-semibold">
-            Sản phẩm ({products.length})
+      {/* STEP 5: Interactive Tabs for Preview & Documentation */}
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full space-y-4">
+        <TabsList className="w-full justify-start h-11 bg-card/80 border border-border/70 p-1 overflow-x-auto rounded-xl">
+          <TabsTrigger value="products" className="text-xs md:text-sm font-semibold gap-1.5">
+            <Package className="h-3.5 w-3.5" />
+            <span>Sản phẩm ({products.length})</span>
           </TabsTrigger>
-          <TabsTrigger value="collections" className="text-xs md:text-sm font-semibold">
-            Bộ sưu tập ({discoveredCollections.length || collections.length})
+          <TabsTrigger value="collections" className="text-xs md:text-sm font-semibold gap-1.5">
+            <Layers className="h-3.5 w-3.5" />
+            <span>Bộ sưu tập ({discoveredCollections.length || collections.length})</span>
           </TabsTrigger>
-          <TabsTrigger value="logs" className="text-xs md:text-sm font-semibold">
-            Nhật ký hoạt động ({logs.length})
+          <TabsTrigger value="logs" className="text-xs md:text-sm font-semibold gap-1.5">
+            <FileText className="h-3.5 w-3.5" />
+            <span>Nhật ký hoạt động ({logs.length})</span>
           </TabsTrigger>
-          <TabsTrigger value="guide" className="text-xs md:text-sm font-semibold">
-            Hướng dẫn Import Shopify
+          <TabsTrigger value="guide" className="text-xs md:text-sm font-semibold gap-1.5">
+            <HelpCircle className="h-3.5 w-3.5 text-emerald-400" />
+            <span>Hướng dẫn Import Shopify</span>
           </TabsTrigger>
-          <TabsTrigger value="deploy" className="text-xs md:text-sm font-semibold">
-            Hướng dẫn Deploy Vercel
+          <TabsTrigger value="deploy" className="text-xs md:text-sm font-semibold gap-1.5">
+            <Rocket className="h-3.5 w-3.5 text-primary" />
+            <span>Hướng dẫn Deploy Vercel</span>
           </TabsTrigger>
         </TabsList>
 
         {/* Tab 1: Products */}
         <TabsContent value="products" className="space-y-4">
           {products.length === 0 ? (
-            <Card className="border-dashed border-border/60 p-12 text-center bg-card/30">
-              <Package className="h-12 w-12 text-muted-foreground mx-auto mb-3 opacity-50" />
+            <Card className="border-dashed border-border/70 p-12 text-center bg-card/40 rounded-xl">
+              <Package className="h-12 w-12 text-muted-foreground mx-auto mb-3 opacity-40" />
               <h3 className="text-base font-semibold text-foreground">Chưa có sản phẩm nào được tải</h3>
               <p className="text-xs text-muted-foreground mt-1 max-w-md mx-auto">
-                Nhập link store bên trên, bấm &quot;Quét danh sách Collections&quot; hoặc &quot;Bắt đầu cào Toàn Bộ Store&quot;.
+                Nhập link website cửa hàng ở Bước 1, sau đó bấm &quot;Bắt đầu cào dữ liệu&quot; để tải toàn bộ sản phẩm và danh mục.
               </p>
             </Card>
           ) : (
             <div className="space-y-4">
-              {/* Search & Vendor filter */}
+              {/* Filter bar */}
               <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
                 <div className="relative flex-1 w-full sm:max-w-md">
                   <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
@@ -1313,14 +1362,14 @@ CÁC BƯỚC IMPORT:
                     placeholder="Tìm theo tên, handle, collection, tag..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="pl-9 h-9 text-xs"
+                    className="pl-9 h-9 text-xs bg-card/80"
                   />
                 </div>
 
                 <div className="flex items-center gap-2 self-end sm:self-auto text-xs">
                   <span className="text-muted-foreground font-medium">Nhà cung cấp:</span>
                   <select
-                    className="h-9 rounded-md border border-input bg-background/80 px-2.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+                    className="h-9 rounded-md border border-input bg-card px-2.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
                     value={selectedVendor}
                     onChange={(e) => setSelectedVendor(e.target.value)}
                   >
@@ -1335,19 +1384,19 @@ CÁC BƯỚC IMPORT:
               </div>
 
               {/* Data Table */}
-              <Card className="border-border/60 overflow-hidden">
+              <Card className="border-border/70 overflow-hidden shadow-lg rounded-xl">
                 <div className="max-h-[600px] overflow-auto">
                   <Table>
-                    <TableHeader className="bg-secondary/60 sticky top-0 z-10 backdrop-blur-md">
-                      <TableRow>
-                        <TableHead className="w-[60px] text-xs">Ảnh</TableHead>
-                        <TableHead className="text-xs">Tên sản phẩm</TableHead>
-                        <TableHead className="text-xs">Handle</TableHead>
-                        <TableHead className="text-xs">Collection</TableHead>
-                        <TableHead className="text-xs">Vendor</TableHead>
-                        <TableHead className="text-xs">Biến thể</TableHead>
-                        <TableHead className="text-xs">Giá bán</TableHead>
-                        <TableHead className="text-xs">Tags</TableHead>
+                    <TableHeader className="bg-secondary/70 sticky top-0 z-10 backdrop-blur-md">
+                      <TableRow className="border-b border-border/60">
+                        <TableHead className="w-[60px] text-xs font-bold">Ảnh</TableHead>
+                        <TableHead className="text-xs font-bold">Tên sản phẩm</TableHead>
+                        <TableHead className="text-xs font-bold">Handle</TableHead>
+                        <TableHead className="text-xs font-bold">Collection</TableHead>
+                        <TableHead className="text-xs font-bold">Vendor</TableHead>
+                        <TableHead className="text-xs font-bold">Biến thể</TableHead>
+                        <TableHead className="text-xs font-bold">Giá bán</TableHead>
+                        <TableHead className="text-xs font-bold">Tags</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -1355,24 +1404,24 @@ CÁC BƯỚC IMPORT:
                         const firstImg = prod.images?.[0]?.src;
                         const priceMin = prod.variants?.[0]?.price;
                         return (
-                          <TableRow key={prod.id || prod.handle} className="hover:bg-muted/30">
+                          <TableRow key={prod.id || prod.handle} className="hover:bg-muted/30 border-b border-border/40">
                             <TableCell className="p-3">
                               {firstImg ? (
                                 // eslint-disable-next-line @next/next/no-img-element
                                 <img
                                   src={firstImg}
                                   alt={prod.title}
-                                  className="h-10 w-10 rounded-md object-cover bg-secondary border border-border/40"
+                                  className="h-10 w-10 rounded-lg object-cover bg-secondary border border-border/50 shadow-sm"
                                   loading="lazy"
                                 />
                               ) : (
-                                <div className="h-10 w-10 rounded-md bg-secondary/80 flex items-center justify-center text-[10px] text-muted-foreground">
+                                <div className="h-10 w-10 rounded-lg bg-secondary/80 flex items-center justify-center text-[10px] text-muted-foreground border border-border/50">
                                   No img
                                 </div>
                               )}
                             </TableCell>
                             <TableCell className="font-semibold text-xs max-w-[280px]">
-                              <div className="truncate">{prod.title}</div>
+                              <div className="truncate" title={prod.title}>{prod.title}</div>
                             </TableCell>
                             <TableCell className="font-mono text-[11px] text-muted-foreground">
                               {prod.handle}
@@ -1399,7 +1448,7 @@ CÁC BƯỚC IMPORT:
                             <TableCell className="font-bold text-xs text-emerald-400">
                               {priceMin || '-'}
                             </TableCell>
-                            <TableCell className="max-w-[160px] text-[11px] text-muted-foreground truncate">
+                            <TableCell className="max-w-[160px] text-[11px] text-muted-foreground truncate" title={Array.isArray(prod.tags) ? prod.tags.join(', ') : prod.tags}>
                               {Array.isArray(prod.tags) ? prod.tags.join(', ') : prod.tags || '-'}
                             </TableCell>
                           </TableRow>
@@ -1422,11 +1471,11 @@ CÁC BƯỚC IMPORT:
         {/* Tab 2: Collections */}
         <TabsContent value="collections">
           {discoveredCollections.length === 0 && collections.length === 0 ? (
-            <Card className="border-dashed border-border/60 p-12 text-center bg-card/30 space-y-3">
-              <Layers className="h-12 w-12 text-muted-foreground mx-auto opacity-50" />
+            <Card className="border-dashed border-border/70 p-12 text-center bg-card/40 rounded-xl space-y-3">
+              <Layers className="h-12 w-12 text-muted-foreground mx-auto opacity-40" />
               <h3 className="text-base font-semibold text-foreground">Chưa có bộ sưu tập nào</h3>
               <p className="text-xs text-muted-foreground max-w-md mx-auto">
-                Bấm nút &quot;Quét danh sách Collections&quot; ở khung nhập bên trên để tìm tất cả danh mục của store.
+                Bấm nút &quot;Quét danh sách Collections&quot; ở khung nhập bên trên để tìm tất cả danh mục của cửa hàng.
               </p>
               <Button
                 type="button"
@@ -1440,35 +1489,35 @@ CÁC BƯỚC IMPORT:
               </Button>
             </Card>
           ) : (
-            <Card className="border-border/60 overflow-hidden">
+            <Card className="border-border/70 overflow-hidden shadow-lg rounded-xl">
               <div className="max-h-[600px] overflow-auto">
                 <Table>
-                  <TableHeader className="bg-secondary/60 sticky top-0 z-10 backdrop-blur-md">
-                    <TableRow>
-                      <TableHead className="w-[60px] text-xs">Ảnh</TableHead>
-                      <TableHead className="text-xs">Tên Bộ sưu tập</TableHead>
-                      <TableHead className="text-xs">Handle</TableHead>
-                      <TableHead className="text-xs">Số sản phẩm</TableHead>
-                      <TableHead className="text-xs">Sắp xếp</TableHead>
-                      <TableHead className="text-xs">Trạng thái tải</TableHead>
+                  <TableHeader className="bg-secondary/70 sticky top-0 z-10 backdrop-blur-md">
+                    <TableRow className="border-b border-border/60">
+                      <TableHead className="w-[60px] text-xs font-bold">Ảnh</TableHead>
+                      <TableHead className="text-xs font-bold">Tên Bộ sưu tập</TableHead>
+                      <TableHead className="text-xs font-bold">Handle</TableHead>
+                      <TableHead className="text-xs font-bold">Số sản phẩm</TableHead>
+                      <TableHead className="text-xs font-bold">Sắp xếp</TableHead>
+                      <TableHead className="text-xs font-bold">Trạng thái chọn tải</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {(discoveredCollections.length > 0 ? discoveredCollections : collections).map((col) => {
                       const isSelected = selectedCollectionHandles.includes(col.handle);
                       return (
-                        <TableRow key={col.id || col.handle} className="hover:bg-muted/30">
+                        <TableRow key={col.id || col.handle} className="hover:bg-muted/30 border-b border-border/40">
                           <TableCell className="p-3">
                             {col.image?.src ? (
                               // eslint-disable-next-line @next/next/no-img-element
                               <img
                                 src={col.image.src}
                                 alt={col.title}
-                                className="h-10 w-10 rounded-md object-cover bg-secondary border border-border/40"
+                                className="h-10 w-10 rounded-lg object-cover bg-secondary border border-border/50 shadow-sm"
                                 loading="lazy"
                               />
                             ) : (
-                              <div className="h-10 w-10 rounded-md bg-secondary/80 flex items-center justify-center text-[10px] text-muted-foreground">
+                              <div className="h-10 w-10 rounded-lg bg-secondary/80 flex items-center justify-center text-[10px] text-muted-foreground border border-border/50">
                                 📁
                               </div>
                             )}
@@ -1504,7 +1553,7 @@ CÁC BƯỚC IMPORT:
 
         {/* Tab 3: Logs */}
         <TabsContent value="logs">
-          <Card className="border-border/60 bg-black/60 p-4 font-mono text-xs text-indigo-300 max-h-96 overflow-y-auto space-y-1.5 leading-relaxed">
+          <Card className="border-border/70 bg-black/80 p-5 font-mono text-xs text-indigo-300 max-h-96 overflow-y-auto space-y-1.5 leading-relaxed rounded-xl shadow-inner">
             {logs.length === 0 ? (
               <span className="text-muted-foreground">Chưa có hoạt động nào được ghi lại...</span>
             ) : (
@@ -1519,8 +1568,8 @@ CÁC BƯỚC IMPORT:
 
         {/* Tab 4: Guide */}
         <TabsContent value="guide">
-          <Card className="border-border/60 p-6 space-y-6">
-            <div className="flex items-center gap-2 text-emerald-400 font-bold text-lg">
+          <Card className="border-border/70 p-6 space-y-6 rounded-xl shadow-lg">
+            <div className="flex items-center gap-2.5 text-emerald-400 font-bold text-lg">
               <HelpCircle className="h-5 w-5" />
               <span>Quy trình Import file CSV vào Shopify & Tự động gán Collection</span>
             </div>
@@ -1532,7 +1581,7 @@ CÁC BƯỚC IMPORT:
                 </div>
                 <div>
                   <h4 className="font-semibold text-foreground">File CSV đã được gán sẵn cột Collection</h4>
-                  <p className="text-muted-foreground text-xs mt-0.5">
+                  <p className="text-muted-foreground text-xs mt-0.5 leading-relaxed">
                     File CSV tải về đã bao gồm cột <strong>Collection</strong> tương ứng cho mỗi sản phẩm. Đồng thời bạn cũng có thể tick chọn <em>&quot;Tự động thêm tên Collection vào Tags&quot;</em> trong Cài đặt nâng cao để các Smart Collection của Shopify tự động gom nhóm sản phẩm.
                   </p>
                 </div>
@@ -1568,7 +1617,7 @@ CÁC BƯỚC IMPORT:
                 </div>
                 <div>
                   <h4 className="font-semibold text-foreground">Tải file và hoàn tất</h4>
-                  <p className="text-muted-foreground text-xs mt-0.5">
+                  <p className="text-muted-foreground text-xs mt-0.5 leading-relaxed">
                     Chọn file CSV vừa tải về &rarr; Nhấn <strong>Upload and preview</strong> &rarr; Kiểm tra thông tin mẫu &rarr; Nhấn <strong>Import products</strong>. Hệ thống Shopify sẽ tự động tải các hình ảnh từ CDN gốc và lưu trực tiếp vào cửa hàng của bạn.
                   </p>
                 </div>
@@ -1579,8 +1628,8 @@ CÁC BƯỚC IMPORT:
 
         {/* Tab 5: Deploy */}
         <TabsContent value="deploy">
-          <Card className="border-border/60 p-6 space-y-6">
-            <div className="flex items-center gap-2 text-primary font-bold text-lg">
+          <Card className="border-border/70 p-6 space-y-6 rounded-xl shadow-lg">
+            <div className="flex items-center gap-2.5 text-primary font-bold text-lg">
               <Rocket className="h-5 w-5" />
               <span>Hướng dẫn Deploy ứng dụng lên Vercel trong 1 phút</span>
             </div>
@@ -1593,9 +1642,9 @@ CÁC BƯỚC IMPORT:
                 <div className="flex-1 space-y-2">
                   <h4 className="font-semibold text-foreground">Đẩy mã nguồn lên GitHub</h4>
                   <div className="relative">
-                    <pre className="p-3 rounded-lg bg-black/60 font-mono text-xs text-sky-300 overflow-x-auto">
+                    <pre className="p-3.5 rounded-xl bg-black/80 font-mono text-xs text-sky-300 overflow-x-auto shadow-inner">
 {`git add .
-git commit -m "feat: shadcn ui with tailwind css"
+git commit -m "feat: complete visual redesign per DESIGN.md"
 git remote add origin https://github.com/<username>/craw-shopify.git
 git branch -M main
 git push -u origin main`}
@@ -1606,11 +1655,11 @@ git push -u origin main`}
                       size="sm"
                       onClick={() =>
                         copyToClipboard(
-                          `git add .\ngit commit -m "feat: shadcn ui with tailwind css"\ngit push -u origin main`,
+                          `git add .\ngit commit -m "feat: complete visual redesign per DESIGN.md"\ngit push -u origin main`,
                           'git'
                         )
                       }
-                      className="absolute top-2 right-2 h-7 px-2 text-xs gap-1"
+                      className="absolute top-2.5 right-2.5 h-7 px-2 text-xs gap-1"
                     >
                       {copiedText === 'git' ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
                       <span>{copiedText === 'git' ? 'Đã copy' : 'Copy'}</span>
@@ -1628,7 +1677,7 @@ git push -u origin main`}
                   <p className="text-muted-foreground text-xs mt-0.5 leading-relaxed">
                     1. Đăng nhập <a href="https://vercel.com" target="_blank" rel="noreferrer" className="text-sky-400 hover:underline">vercel.com</a> bằng tài khoản GitHub.<br />
                     2. Nhấn <strong>&quot;Add New...&quot;</strong> &rarr; <strong>&quot;Project&quot;</strong> &rarr; chọn kho lưu trữ <strong>craw-shopify</strong>.<br />
-                    3. Nhấn <strong>&quot;Deploy&quot;</strong> (Vercel tự động nhận diện Next.js, không cần cấu hình thêm gì).
+                    3. Nhấn <strong>&quot;Deploy&quot;</strong> (Vercel tự động nhận diện Next.js App Router, hoàn toàn không cần cấu hình thêm bất kỳ cài đặt nào).
                   </p>
                 </div>
               </div>
