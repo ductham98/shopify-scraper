@@ -1,0 +1,285 @@
+import { ShopifyProduct, ShopifyCollection, ExportConfig } from '../types/shopify';
+
+/**
+ * Escapes a cell according to standard RFC-4180 CSV specifications.
+ */
+export function escapeCsvCell(val: unknown): string {
+  if (val === null || val === undefined) return '';
+  const str = String(val);
+  if (str.includes('"') || str.includes(',') || str.includes('\n') || str.includes('\r')) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+/**
+ * Normalizes tags from array or string into comma-separated string
+ */
+function normalizeTags(tags: string | string[], extraTag?: string): string {
+  let tagList: string[] = [];
+  if (Array.isArray(tags)) {
+    tagList = tags.map((t) => t.trim()).filter(Boolean);
+  } else if (typeof tags === 'string') {
+    tagList = tags
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean);
+  }
+
+  if (extraTag && extraTag.trim()) {
+    const cleanExtra = extraTag.trim();
+    if (!tagList.includes(cleanExtra)) {
+      tagList.push(cleanExtra);
+    }
+  }
+
+  return tagList.join(', ');
+}
+
+/**
+ * Calculates adjusted price based on multiplier
+ */
+function calculatePrice(rawPrice: string | null | undefined, multiplier: number): string {
+  if (!rawPrice) return '';
+  const num = parseFloat(rawPrice);
+  if (isNaN(num)) return rawPrice;
+  const adjusted = num * multiplier;
+  return adjusted % 1 === 0 ? adjusted.toFixed(0) : adjusted.toFixed(2);
+}
+
+/**
+ * Standard Shopify Product Import CSV headers
+ */
+export const SHOPIFY_PRODUCT_HEADERS = [
+  'Handle',
+  'Title',
+  'Body (HTML)',
+  'Vendor',
+  'Product Category',
+  'Type',
+  'Tags',
+  'Published',
+  'Option1 Name',
+  'Option1 Value',
+  'Option2 Name',
+  'Option2 Value',
+  'Option3 Name',
+  'Option3 Value',
+  'Variant SKU',
+  'Variant Grams',
+  'Variant Inventory Tracker',
+  'Variant Inventory Qty',
+  'Variant Inventory Policy',
+  'Variant Fulfillment Service',
+  'Variant Price',
+  'Variant Compare At Price',
+  'Variant Requires Shipping',
+  'Variant Taxable',
+  'Variant Barcode',
+  'Image Src',
+  'Image Position',
+  'Image Alt Text',
+  'Gift Card',
+  'SEO Title',
+  'SEO Description',
+  'Google Shopping / Google Product Category',
+  'Google Shopping / Gender',
+  'Google Shopping / Age Group',
+  'Google Shopping / MPN',
+  'Google Shopping / Condition',
+  'Google Shopping / Custom Product',
+  'Google Shopping / Custom Label 0',
+  'Google Shopping / Custom Label 1',
+  'Google Shopping / Custom Label 2',
+  'Google Shopping / Custom Label 3',
+  'Google Shopping / Custom Label 4',
+  'Variant Image',
+  'Variant Weight Unit',
+  'Variant Tax Code',
+  'Cost per item',
+  'Status',
+];
+
+/**
+ * Converts an array of Shopify products into the official Shopify Product Import CSV format.
+ */
+export function generateShopifyProductCsv(products: ShopifyProduct[], config: ExportConfig): string {
+  const rows: string[][] = [SHOPIFY_PRODUCT_HEADERS];
+
+  for (const product of products) {
+    const handle = product.handle || '';
+    const title = product.title || '';
+    const bodyHtml = product.body_html || '';
+    const vendor = config.vendorOverride ? config.vendorOverride : (product.vendor || '');
+    const productType = product.product_type || '';
+    const tags = normalizeTags(product.tags, config.customTag);
+    const published = 'true';
+    const status = config.status === 'original' ? (product.status || 'active') : config.status;
+
+    const variants = product.variants && product.variants.length > 0 ? product.variants : [];
+    const images = (config.includeImages && product.images && product.images.length > 0) ? product.images : [];
+
+    // Map image_id to image URL for variants
+    const imageMap = new Map<string | number, string>();
+    for (const img of images) {
+      if (img.id && img.src) {
+        imageMap.set(img.id, img.src);
+      }
+    }
+
+    const option1Name = product.options?.[0]?.name || 'Title';
+    const option2Name = product.options?.[1]?.name || '';
+    const option3Name = product.options?.[2]?.name || '';
+
+    // Total rows for this product is max of variants count, images count, or 1
+    const totalProductRows = Math.max(variants.length, images.length, 1);
+
+    for (let i = 0; i < totalProductRows; i++) {
+      const isFirstRow = i === 0;
+      const variant = variants[i];
+      const image = images[i];
+
+      // Option values
+      let opt1Val = '';
+      let opt2Val = '';
+      let opt3Val = '';
+
+      if (variant) {
+        opt1Val = variant.option1 || (isFirstRow && variants.length === 1 ? 'Default Title' : '');
+        opt2Val = variant.option2 || '';
+        opt3Val = variant.option3 || '';
+      } else if (isFirstRow) {
+        opt1Val = 'Default Title';
+      }
+
+      // Variant Image
+      let variantImage = '';
+      if (variant && variant.image_id && imageMap.has(variant.image_id)) {
+        variantImage = imageMap.get(variant.image_id) || '';
+      }
+
+      // Variant inventory
+      const inventoryQty = variant
+        ? (variant.inventory_quantity != null ? String(variant.inventory_quantity) : String(config.defaultInventoryQty))
+        : String(config.defaultInventoryQty);
+
+      const price = variant ? calculatePrice(variant.price, config.priceMultiplier) : '';
+      const comparePrice = variant ? calculatePrice(variant.compare_at_price, config.priceMultiplier) : '';
+
+      const row: string[] = [
+        handle, // Handle
+        isFirstRow ? title : '', // Title
+        isFirstRow ? bodyHtml : '', // Body (HTML)
+        isFirstRow ? vendor : '', // Vendor
+        '', // Product Category
+        isFirstRow ? productType : '', // Type
+        isFirstRow ? tags : '', // Tags
+        isFirstRow ? published : '', // Published
+        isFirstRow ? option1Name : '', // Option1 Name
+        variant ? opt1Val : '', // Option1 Value
+        isFirstRow ? option2Name : '', // Option2 Name
+        variant ? opt2Val : '', // Option2 Value
+        isFirstRow ? option3Name : '', // Option3 Name
+        variant ? opt3Val : '', // Option3 Value
+        variant?.sku || '', // Variant SKU
+        variant?.grams != null ? String(variant.grams) : (variant ? '0' : ''), // Variant Grams
+        variant ? (variant.inventory_management || 'shopify') : '', // Variant Inventory Tracker
+        variant ? inventoryQty : '', // Variant Inventory Qty
+        variant ? (variant.inventory_policy || 'deny') : '', // Variant Inventory Policy
+        variant ? (variant.fulfillment_service || 'manual') : '', // Variant Fulfillment Service
+        price, // Variant Price
+        comparePrice, // Variant Compare At Price
+        variant ? (variant.requires_shipping === false ? 'FALSE' : 'TRUE') : '', // Variant Requires Shipping
+        variant ? (variant.taxable === false ? 'FALSE' : 'TRUE') : '', // Variant Taxable
+        variant?.barcode || '', // Variant Barcode
+        image?.src || '', // Image Src
+        image ? String(i + 1) : '', // Image Position
+        image?.alt || '', // Image Alt Text
+        'FALSE', // Gift Card
+        isFirstRow ? title : '', // SEO Title
+        isFirstRow ? (bodyHtml ? bodyHtml.replace(/<[^>]*>?/gm, '').slice(0, 320) : '') : '', // SEO Description
+        '', // Google Shopping / Google Product Category
+        '', // Google Shopping / Gender
+        '', // Google Shopping / Age Group
+        '', // Google Shopping / MPN
+        '', // Google Shopping / Condition
+        '', // Google Shopping / Custom Product
+        '', // Google Shopping / Custom Label 0
+        '', // Google Shopping / Custom Label 1
+        '', // Google Shopping / Custom Label 2
+        '', // Google Shopping / Custom Label 3
+        '', // Google Shopping / Custom Label 4
+        variantImage, // Variant Image
+        variant ? (variant.weight_unit || 'g') : '', // Variant Weight Unit
+        '', // Variant Tax Code
+        '', // Cost per item
+        isFirstRow ? status : '', // Status
+      ];
+
+      rows.push(row);
+    }
+  }
+
+  // Generate CSV text with UTF-8 BOM
+  const csvContent = rows.map((r) => r.map(escapeCsvCell).join(',')).join('\r\n');
+  return `\uFEFF${csvContent}`;
+}
+
+/**
+ * Standard Collections CSV headers
+ */
+export const SHOPIFY_COLLECTION_HEADERS = [
+  'Handle',
+  'Title',
+  'Body (HTML)',
+  'Sort Order',
+  'Products Count',
+  'Image Src',
+  'Image Alt Text',
+  'Published',
+  'Updated At',
+];
+
+/**
+ * Converts an array of Shopify collections into CSV format.
+ */
+export function generateShopifyCollectionCsv(collections: ShopifyCollection[]): string {
+  const rows: string[][] = [SHOPIFY_COLLECTION_HEADERS];
+
+  for (const col of collections) {
+    const row: string[] = [
+      col.handle || '',
+      col.title || '',
+      col.body_html || '',
+      col.sort_order || 'best-selling',
+      col.products_count != null ? String(col.products_count) : '',
+      col.image?.src || '',
+      col.image?.alt || '',
+      col.published_at ? 'TRUE' : 'FALSE',
+      col.updated_at || '',
+    ];
+    rows.push(row);
+  }
+
+  const csvContent = rows.map((r) => r.map(escapeCsvCell).join(',')).join('\r\n');
+  return `\uFEFF${csvContent}`;
+}
+
+/**
+ * Generates Collection - Product Mapping CSV
+ */
+export function generateCollectionProductMappingCsv(
+  collectionTitle: string,
+  collectionHandle: string,
+  products: ShopifyProduct[]
+): string {
+  const headers = ['Collection Handle', 'Collection Title', 'Product Handle', 'Product Title', 'Product Vendor'];
+  const rows: string[][] = [headers];
+
+  for (const p of products) {
+    rows.push([collectionHandle, collectionTitle, p.handle || '', p.title || '', p.vendor || '']);
+  }
+
+  const csvContent = rows.map((r) => r.map(escapeCsvCell).join(',')).join('\r\n');
+  return `\uFEFF${csvContent}`;
+}
