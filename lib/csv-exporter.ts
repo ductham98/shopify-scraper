@@ -128,11 +128,24 @@ export function generateShopifyProductCsv(products: ShopifyProduct[], config: Ex
     const bodyHtml = product.body_html || '';
     const vendor = config.vendorOverride ? config.vendorOverride : (product.vendor || '');
     const productType = product.product_type || '';
-    const collectionVal = product.collections && product.collections.length > 0 ? product.collections.join(', ') : '';
+    
+    // In Shopify Product CSV import:
+    // The "Collection" column ONLY accepts ONE single manual collection name.
+    // If multiple collections are comma-separated ("Col A, Col B"), Shopify literally creates
+    // a single collection named "Col A, Col B" instead of adding to Col A and Col B!
+    // Therefore, if targetCollection is specified, use that; otherwise use the primary/first collection.
+    // To ensure products are grouped into all their collections in Shopify, all collections
+    // are automatically added to the "Tags" column so Shopify Automated Collections work seamlessly.
+    const collectionVal = config.targetCollection
+      ? config.targetCollection.trim()
+      : (product.collections && product.collections.length > 0)
+        ? String(product.collections[0]).trim()
+        : '';
+
     const tags = normalizeTags(
       product.tags,
       config.customTag,
-      config.autoAddCollectionToTags ? product.collections : undefined
+      config.autoAddCollectionToTags !== false ? product.collections : undefined
     );
     const published = 'true';
     const status = config.status === 'original' ? (product.status || 'active') : config.status;
@@ -288,6 +301,32 @@ export function generateShopifyCollectionCsv(collections: ShopifyCollection[]): 
 }
 
 /**
+ * Generates a Shopify Product CSV specifically for a single collection,
+ * assigning this collection to all matching products.
+ */
+export function generateShopifyProductCsvForCollection(
+  products: ShopifyProduct[],
+  collectionTitle: string,
+  config: ExportConfig
+): string {
+  const cleanTitle = collectionTitle.trim();
+  const lowerTitle = cleanTitle.toLowerCase();
+
+  const matchingProducts = products.filter((p) => {
+    if (!p.collections || p.collections.length === 0) return false;
+    return p.collections.some((c) => c.trim().toLowerCase() === lowerTitle);
+  });
+
+  const colConfig: ExportConfig = {
+    ...config,
+    includeCollectionColumn: true,
+    targetCollection: cleanTitle,
+  };
+
+  return generateShopifyProductCsv(matchingProducts, colConfig);
+}
+
+/**
  * Generates Collection - Product Mapping CSV
  */
 export function generateCollectionProductMappingCsv(
@@ -295,11 +334,14 @@ export function generateCollectionProductMappingCsv(
   collectionHandle: string,
   products: ShopifyProduct[]
 ): string {
-  const headers = ['Collection Handle', 'Collection Title', 'Product Handle', 'Product Title', 'Product Vendor'];
+  const headers = ['Collection Name', 'Product Handle', 'Product Title', 'Product Vendor'];
   const rows: string[][] = [headers];
 
   for (const p of products) {
-    rows.push([collectionHandle, collectionTitle, p.handle || '', p.title || '', p.vendor || '']);
+    const colList = p.collections && p.collections.length > 0 ? p.collections : [collectionTitle || 'All'];
+    for (const c of colList) {
+      rows.push([c, p.handle || '', p.title || '', p.vendor || '']);
+    }
   }
 
   const csvContent = rows.map((r) => r.map(escapeCsvCell).join(',')).join('\r\n');

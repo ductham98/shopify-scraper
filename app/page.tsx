@@ -44,6 +44,7 @@ import {
 } from '../lib/shopify-url';
 import {
   generateShopifyProductCsv,
+  generateShopifyProductCsvForCollection,
   generateShopifyCollectionCsv,
   generateCollectionProductMappingCsv,
 } from '../lib/csv-exporter';
@@ -88,7 +89,7 @@ export default function HomePage() {
     defaultInventoryQty: 100,
     includeImages: true,
     includeCollectionColumn: true, // Default: includes collection column
-    autoAddCollectionToTags: false,
+    autoAddCollectionToTags: true, // Default: true so collections are preserved via Tags in Shopify
   });
   const [fetchCollectionsAlso, setFetchCollectionsAlso] = useState(true);
 
@@ -247,9 +248,33 @@ export default function HomePage() {
 
     try {
       if (collectionMode === 'custom') {
-        const selectedCols = discoveredCollections.length > 0
-          ? discoveredCollections.filter((c) => selectedCollectionHandles.includes(c.handle))
-          : selectedCollectionHandles.map((h) => ({ id: h, handle: h, title: h } as ShopifyCollection));
+        let knownCols = [...discoveredCollections];
+        if (knownCols.length === 0) {
+          try {
+            addLog(`Đang tự động đồng bộ danh sách tiêu đề Bộ sưu tập từ ${storeDomain}...`);
+            const colUrl = buildCollectionsEndpoint(baseUrl, 1, 250);
+            const res = await fetch(`/api/shopify/proxy?url=${encodeURIComponent(colUrl)}`);
+            const data = await res.json();
+            if (data.collections && Array.isArray(data.collections) && data.collections.length > 0) {
+              knownCols = data.collections;
+              setDiscoveredCollections(data.collections);
+              setCollections(data.collections);
+              addLog(`✓ Đã tự động nhận diện ${data.collections.length} Collections có tiêu đề chính xác!`);
+            }
+          } catch {
+            // Ignore if store blocks /collections.json
+          }
+        }
+
+        const selectedCols = selectedCollectionHandles.map((handle) => {
+          const match = knownCols.find((c) => c.handle.toLowerCase() === handle.toLowerCase());
+          if (match) return match;
+          const readableTitle = handle
+            .split(/[-_]+/)
+            .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+            .join(' ');
+          return { id: handle, handle, title: readableTitle } as ShopifyCollection;
+        });
 
         addLog(`Bắt đầu cào ${selectedCols.length} Bộ sưu tập đã chọn từ ${storeDomain}...`);
 
@@ -257,7 +282,7 @@ export default function HomePage() {
           if (isStopRequested.current) break;
 
           const col = selectedCols[colIdx];
-          const colTitle = col.title || col.handle;
+          const colTitle = (col.title || col.handle).trim();
           setCurrentCollectionProgress(`[${colIdx + 1}/${selectedCols.length}] ${colTitle}`);
           addLog(`[${colIdx + 1}/${selectedCols.length}] Đang cào Collection: "${colTitle}" (/collections/${col.handle})...`);
 
@@ -305,7 +330,7 @@ export default function HomePage() {
                   if (!existing.collections) {
                     existing.collections = [];
                   }
-                  if (!existing.collections.includes(colTitle)) {
+                  if (!existing.collections.some((c) => c.trim().toLowerCase() === colTitle.toLowerCase())) {
                     existing.collections.push(colTitle);
                   }
                 } else {
@@ -510,20 +535,55 @@ export default function HomePage() {
     addLog(`Đã tải xuống file CSV Mapping: ${filename}`);
   };
 
+  const handleExportSingleCollection = (col: ShopifyCollection) => {
+    if (products.length === 0) return;
+    const colTitle = col.title || col.handle;
+    const colCsv = generateShopifyProductCsvForCollection(products, colTitle, exportConfig);
+    const blob = new Blob([colCsv], { type: 'text/csv;charset=utf-8;' });
+    const filename = `shopify_products_${col.handle || 'collection'}_${Date.now()}.csv`;
+    downloadBlob(blob, filename);
+    addLog(`Đã tải xuống file CSV sản phẩm cho Bộ sưu tập "${colTitle}": ${filename}`);
+  };
+
   const handleExportZip = async () => {
     if (products.length === 0) return;
     const zip = new JSZip();
     const storeId = getStoreIdentifier();
 
+    // 1. Master Products Import CSV (with primary collection in Collection column and all collections in Tags)
     const productCsv = generateShopifyProductCsv(products, exportConfig);
-    zip.file(`1_shopify_products_import_${storeId}.csv`, productCsv);
+    zip.file(`1_shopify_products_tong_hop_${storeId}.csv`, productCsv);
 
+    // 2. Discover all distinct collections present in the scraped products
+    const presentCollections = new Set<string>();
+    for (const p of products) {
+      if (p.collections && Array.isArray(p.collections)) {
+        for (const c of p.collections) {
+          if (c && c.trim()) presentCollections.add(c.trim());
+        }
+      }
+    }
+
+    // 3. Export separate CSV for each collection so user can import directly into individual manual collections
+    if (presentCollections.size > 0) {
+      const collectionsFolder = zip.folder('collections_import_tung_danh_muc');
+      if (collectionsFolder) {
+        for (const colName of Array.from(presentCollections)) {
+          const colCsv = generateShopifyProductCsvForCollection(products, colName, exportConfig);
+          const safeName = colName.replace(/[^a-zA-Z0-9_\u00C0-\u024F\u1EA0-\u1EF9-]/g, '_');
+          collectionsFolder.file(`collection_${safeName}.csv`, colCsv);
+        }
+      }
+    }
+
+    // 4. Collections metadata info list
     const colList = collections.length > 0 ? collections : discoveredCollections;
     if (colList.length > 0) {
       const colCsv = generateShopifyCollectionCsv(colList);
-      zip.file(`2_shopify_collections_${storeId}.csv`, colCsv);
+      zip.file(`2_shopify_collections_info_${storeId}.csv`, colCsv);
     }
 
+    // 5. Product to Collections mapping CSV
     const mappingCsv = generateCollectionProductMappingCsv(
       collectionMode === 'custom' ? selectedCollectionHandles.join(', ') : 'all',
       collectionMode === 'custom' ? selectedCollectionHandles.join(', ') : 'all',
@@ -531,34 +591,58 @@ export default function HomePage() {
     );
     zip.file(`3_collection_products_mapping_${storeId}.csv`, mappingCsv);
 
+    // 6. Raw JSON files
     zip.file(`raw_products_${storeId}.json`, JSON.stringify(products, null, 2));
     if (colList.length > 0) {
       zip.file(`raw_collections_${storeId}.json`, JSON.stringify(colList, null, 2));
     }
 
+    // 7. Clear, practical instructions for Shopify import
     const readmeText = `=====================================================
-HƯỚNG DẪN IMPORT SẢN PHẨM VÀO CỬA HÀNG SHOPIFY
+HƯỚNG DẪN IMPORT SẢN PHẨM & BỘ SƯU TẬP VÀO SHOPIFY
 =====================================================
 Store nguồn: ${parsedUrl.baseUrl || 'N/A'}
 Tổng sản phẩm: ${products.length}
+Tổng Bộ sưu tập phát hiện: ${presentCollections.size}
 Có cột Collection: ${exportConfig.includeCollectionColumn ? 'CÓ' : 'KHÔNG'}
+Tự động gắn Collection vào Tags: ${exportConfig.autoAddCollectionToTags ? 'BẬT' : 'TẮT'}
 Ngày xuất: ${new Date().toLocaleString('vi-VN')}
 
-CÁC BƯỚC IMPORT:
-1. Đăng nhập vào trang quản trị Shopify của bạn (Shopify Admin).
-2. Vào mục "Products" (Sản phẩm).
-3. Ở góc trên bên phải, nhấn nút "Import" (Nhập).
-4. Nhấn "Add file" và chọn file "1_shopify_products_import_${storeId}.csv".
-5. File đã có sẵn cột "Collection" tự động gán tên bộ sưu tập cho từng sản phẩm.
-6. Nhấn "Upload and preview" -> Xem lại thông tin mẫu.
-7. Nhấn "Import products" và đợi Shopify xử lý!
+LƯU Ý QUAN TRỌNG VỀ CƠ CHẾ IMPORT CỦA SHOPIFY:
+File CSV sản phẩm tiêu chuẩn của Shopify chỉ hỗ trợ 1 tên Bộ sưu tập tại cột "Collection".
+Nếu 1 sản phẩm nằm trong nhiều Bộ sưu tập, Shopify KHÔNG thể tự tách dấu phẩy (sẽ tạo thành 1 collection tên ghép).
+Vì vậy, gói tải này đã được chuẩn bị sẵn 2 cách tốt nhất để bạn import không bao giờ bị thiếu Collection:
+
+-----------------------------------------------------
+CÁCH 1: KHUYÊN DÙNG — TỰ ĐỘNG QUA TAGS (Nhanh nhất & Chuẩn Shopify)
+-----------------------------------------------------
+1. File "1_shopify_products_tong_hop_${storeId}.csv" đã tự động gán tên toàn bộ các Collections vào cột "Tags" của mỗi sản phẩm.
+2. Vào Shopify Admin > Products > Import > Chọn file "1_shopify_products_tong_hop_${storeId}.csv".
+3. Nhấn "Upload and preview" -> Nhấn "Import products". Tất cả sản phẩm sẽ được nhập vào store.
+4. Tạo Bộ sưu tập tự động (Automated Collections) trong Shopify:
+   - Vào Shopify Admin > Products > Collections > Bấm "Create collection".
+   - Đặt tên Bộ sưu tập (ví dụ: "Áo Thun Nam").
+   - Ở mục Collection type, chọn "Automated".
+   - Thêm điều kiện: "Product tag is equal to" -> Điền tên Bộ sưu tập tương ứng (ví dụ: "Áo Thun Nam").
+   - Bấm Save. Toàn bộ sản phẩm có tag này sẽ tự động xuất hiện đầy đủ trong Bộ sưu tập!
+
+-----------------------------------------------------
+CÁCH 2: DÙNG MANUAL COLLECTIONS (Nhập từng file riêng)
+-----------------------------------------------------
+Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
+1. Import file chính "1_shopify_products_tong_hop_${storeId}.csv" trước.
+2. Mở thư mục "collections_import_tung_danh_muc/" trong gói ZIP này.
+3. Trong thư mục có sẵn từng file CSV riêng cho từng Collection (mỗi file chỉ chứa sản phẩm của collection đó và có cột Collection riêng).
+4. Vào Shopify Admin > Products > Import > Chọn từng file collection.
+5. QUAN TRỌNG: Hãy tích chọn ô "Overwrite any current products that have an identical handle".
+   Shopify sẽ cập nhật và gán sản phẩm vào đúng Collection đó mà KHÔNG bị nhân đôi sản phẩm!
 =====================================================`;
     zip.file('HUONG_DAN_IMPORT.txt', readmeText);
 
     const zipBlob = await zip.generateAsync({ type: 'blob' });
     const filename = `shopify_full_export_${storeId}_${Date.now()}.zip`;
     downloadBlob(zipBlob, filename);
-    addLog(`Đã tải xuống gói ZIP đầy đủ: ${filename}`);
+    addLog(`Đã tải xuống gói ZIP đầy đủ: ${filename} (Gồm file tổng hợp và ${presentCollections.size} file collection riêng)`);
   };
 
   const handleExportRawJson = () => {
@@ -1005,14 +1089,19 @@ CÁC BƯỚC IMPORT:
                         </span>
                       </label>
 
-                      <label className="flex items-center gap-2 cursor-pointer text-zinc-400 hover:text-zinc-200">
+                      <label className="flex items-center gap-2 cursor-pointer text-zinc-200 hover:text-white">
                         <Checkbox
                           checked={exportConfig.autoAddCollectionToTags}
                           onCheckedChange={(c) => setExportConfig({ ...exportConfig, autoAddCollectionToTags: !!c })}
                           className="h-3.5 w-3.5 rounded"
                         />
-                        <span className="text-[11px]">Thêm tên Collection vào Tags sản phẩm</span>
+                        <span className="font-medium text-[11px]">
+                          Thêm tên Collection vào <strong className="text-emerald-400">Tags</strong> (Khuyên dùng cho Shopify)
+                        </span>
                       </label>
+                      <p className="text-[10px] text-zinc-500 pl-5.5 leading-tight">
+                        Shopify chỉ nhận 1 collection trên 1 dòng CSV. Gắn vào Tags giúp gán vào tất cả các Bộ sưu tập tự động (Automated Collection).
+                      </p>
 
                       <label className="flex items-center gap-2 cursor-pointer text-zinc-400 hover:text-zinc-200">
                         <Checkbox
@@ -1396,12 +1485,18 @@ CÁC BƯỚC IMPORT:
                             <TableHead className="text-xs font-semibold text-zinc-400">Handle URL</TableHead>
                             <TableHead className="text-xs font-semibold text-zinc-400">Số sản phẩm</TableHead>
                             <TableHead className="text-xs font-semibold text-zinc-400">Sắp xếp</TableHead>
-                            <TableHead className="text-xs font-semibold text-zinc-400">Chọn cào</TableHead>
+                            <TableHead className="text-xs font-semibold text-zinc-400">Thao tác</TableHead>
                           </TableRow>
                         </TableHeader>
                         <TableBody>
                           {(discoveredCollections.length > 0 ? discoveredCollections : collections).map((col) => {
                             const isSelected = selectedCollectionHandles.includes(col.handle);
+                            const colTitle = col.title || col.handle;
+                            const scrapedCount = products.filter((p) => {
+                              if (!p.collections || p.collections.length === 0) return false;
+                              return p.collections.some((c) => c.trim().toLowerCase() === colTitle.trim().toLowerCase());
+                            }).length;
+
                             return (
                               <TableRow key={col.id || col.handle} className="hover:bg-zinc-800/30 border-b border-border/50">
                                 <TableCell className="p-2.5">
@@ -1426,21 +1521,38 @@ CÁC BƯỚC IMPORT:
                                   /collections/{col.handle}
                                 </TableCell>
                                 <TableCell className="font-mono text-xs text-zinc-300">
-                                  {col.products_count ?? '-'}
+                                  <div>{col.products_count ?? '-'}</div>
+                                  {scrapedCount > 0 && (
+                                    <div className="text-[10px] text-emerald-400 font-medium">({scrapedCount} đã tải)</div>
+                                  )}
                                 </TableCell>
                                 <TableCell className="text-xs text-zinc-500">
                                   {col.sort_order || 'best-selling'}
                                 </TableCell>
                                 <TableCell>
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    variant={isSelected ? 'default' : 'outline'}
-                                    onClick={() => handleToggleCollection(col.handle)}
-                                    className="h-7 text-xs rounded px-2.5"
-                                  >
-                                    {isSelected ? '✓ Đã chọn' : '+ Thêm'}
-                                  </Button>
+                                  <div className="flex items-center gap-1.5">
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant={isSelected ? 'default' : 'outline'}
+                                      onClick={() => handleToggleCollection(col.handle)}
+                                      className="h-7 text-xs rounded px-2.5"
+                                    >
+                                      {isSelected ? '✓ Đã chọn' : '+ Thêm'}
+                                    </Button>
+                                    {scrapedCount > 0 && (
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() => handleExportSingleCollection(col)}
+                                        className="h-7 text-[11px] rounded px-2 border-emerald-700/60 text-emerald-300 hover:bg-emerald-950/50 hover:text-emerald-200"
+                                        title={`Tải file CSV riêng cho Collection "${colTitle}" (${scrapedCount} sản phẩm)`}
+                                      >
+                                        <Download className="h-3 w-3 mr-1" /> CSV ({scrapedCount})
+                                      </Button>
+                                    )}
+                                  </div>
                                 </TableCell>
                               </TableRow>
                             );

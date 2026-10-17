@@ -100,6 +100,7 @@ export interface ExportConfig {
   includeImages: boolean;
   includeCollectionColumn: boolean;
   autoAddCollectionToTags: boolean;
+  targetCollection?: string;
 }
 
 export interface CrawlStats {
