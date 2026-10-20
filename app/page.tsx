@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef, useMemo } from 'react';
+import React, { useState, useRef, useMemo, useEffect } from 'react';
 import {
   Globe,
   Download,
@@ -30,6 +30,7 @@ import {
   Database,
   Filter,
   CheckCheck,
+  Zap,
 } from 'lucide-react';
 import JSZip from 'jszip';
 import {
@@ -48,6 +49,7 @@ import {
   generateShopifyCollectionCsv,
   generateCollectionProductMappingCsv,
 } from '../lib/csv-exporter';
+import { guessPlatformFromUrl, type Platform } from '../lib/platform-detector';
 
 import { Button } from '../components/ui/button';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '../components/ui/card';
@@ -70,6 +72,16 @@ export default function HomePage() {
   const [urlInput, setUrlInput] = useState('');
   const [collectionHandle, setCollectionHandle] = useState<string>('');
   const [isAdvancedOpen, setIsAdvancedOpen] = useState(false);
+
+  // Platform detection
+  const [detectedPlatform, setDetectedPlatform] = useState<Platform>('unknown');
+  const [isDetectingPlatform, setIsDetectingPlatform] = useState(false);
+  const detectionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // BigCommerce-specific state
+  const [bcProductUrls, setBcProductUrls] = useState<string[]>([]);
+  const [bcCategoryUrls, setBcCategoryUrls] = useState<string[]>([]);
+  const [isScanningBcSitemap, setIsScanningBcSitemap] = useState(false);
 
   // Collection Selection & Discovery
   const [discoveredCollections, setDiscoveredCollections] = useState<ShopifyCollection[]>([]);
@@ -116,9 +128,86 @@ export default function HomePage() {
     return parseShopifyUrl(urlInput);
   }, [urlInput]);
 
+  // Detect platform by probing actual endpoints (debounced 600ms)
+  useEffect(() => {
+    if (detectionTimer.current) clearTimeout(detectionTimer.current);
+
+    if (!urlInput.trim()) {
+      setDetectedPlatform('unknown');
+      setIsDetectingPlatform(false);
+      return;
+    }
+
+    // Instant heuristic first (zero latency for obvious cases)
+    const guess = guessPlatformFromUrl(urlInput);
+    if (guess !== 'unknown') {
+      setDetectedPlatform(guess);
+      setIsDetectingPlatform(false);
+      return;
+    }
+
+    // Custom domain — need to probe network
+    const parsed = parseShopifyUrl(urlInput);
+    if (!parsed.isValid || !parsed.baseUrl) {
+      setDetectedPlatform('unknown');
+      return;
+    }
+
+    setIsDetectingPlatform(true);
+    setDetectedPlatform('unknown');
+
+    detectionTimer.current = setTimeout(async () => {
+      const base = parsed.baseUrl;
+      try {
+        const [shopifyRes, bcRes] = await Promise.allSettled([
+          fetch(`/api/shopify/proxy?url=${encodeURIComponent(`${base}/products.json?limit=1`)}`, { signal: AbortSignal.timeout(8000) }),
+          fetch(`/api/bigcommerce/sitemap?url=${encodeURIComponent(base)}&type=index`, { signal: AbortSignal.timeout(8000) }),
+        ]);
+
+        // Check Shopify first
+        if (shopifyRes.status === 'fulfilled' && shopifyRes.value.ok) {
+          try {
+            const data = await shopifyRes.value.json();
+            if (data.products && Array.isArray(data.products)) {
+              setDetectedPlatform('shopify');
+              setIsDetectingPlatform(false);
+              return;
+            }
+          } catch { /* ignore */ }
+        }
+
+        // Check BigCommerce
+        if (bcRes.status === 'fulfilled' && bcRes.value.ok) {
+          try {
+            const data = await bcRes.value.json();
+            if (data.isBigCommerce || (data.sitemapTypes && data.sitemapTypes.length > 0)) {
+              setDetectedPlatform('bigcommerce');
+              setIsDetectingPlatform(false);
+              return;
+            }
+          } catch { /* ignore */ }
+        }
+
+        // Still unknown after probing
+        setDetectedPlatform('unknown');
+      } catch {
+        setDetectedPlatform('unknown');
+      } finally {
+        setIsDetectingPlatform(false);
+      }
+    }, 600);
+
+    return () => {
+      if (detectionTimer.current) clearTimeout(detectionTimer.current);
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [urlInput]);
+
   // Sync auto-detected collection handle
   const handleUrlChange = (value: string) => {
     setUrlInput(value);
+    setBcProductUrls([]);
+    setBcCategoryUrls([]);
     const parsed = parseShopifyUrl(value);
     if (parsed.isValid && parsed.type === 'collection' && parsed.collectionHandle) {
       setCollectionMode('custom');
@@ -140,6 +229,182 @@ export default function HomePage() {
     navigator.clipboard.writeText(text);
     setCopiedText(id);
     setTimeout(() => setCopiedText(null), 2000);
+  };
+
+  // ─── BigCommerce: Scan sitemap for product & category URLs ────────────────
+  const handleScanBigCommerceSitemap = async () => {
+    if (!parsedUrl.isValid) {
+      alert('Vui lòng nhập URL hợp lệ trước.');
+      return;
+    }
+
+    setIsScanningBcSitemap(true);
+    setBcProductUrls([]);
+    setBcCategoryUrls([]);
+    addLog(`[BigCommerce] Đang quét sitemap từ ${parsedUrl.baseUrl}...`);
+
+    try {
+      const allProductUrls: string[] = [];
+      const allCategoryUrls: string[] = [];
+
+      // Fetch product sitemap pages
+      let productPage = 1;
+      let hasMoreProducts = true;
+      while (hasMoreProducts) {
+        const res = await fetch(
+          `/api/bigcommerce/sitemap?url=${encodeURIComponent(parsedUrl.baseUrl)}&type=products&page=${productPage}`
+        );
+        const data = await res.json();
+        if (!res.ok || data.error) {
+          addLog(`[BigCommerce] Lỗi khi tải sitemap sản phẩm: ${data.error}`);
+          break;
+        }
+        const urls: string[] = data.urls || [];
+        allProductUrls.push(...urls);
+        addLog(`[BigCommerce] Sitemap sản phẩm trang ${productPage}: +${urls.length} URLs (Tổng: ${allProductUrls.length})`);
+        hasMoreProducts = data.hasMore && urls.length > 0;
+        productPage++;
+        if (hasMoreProducts) await sleep(200);
+      }
+
+      // Fetch category sitemap pages
+      let categoryPage = 1;
+      let hasMoreCategories = true;
+      while (hasMoreCategories) {
+        const res = await fetch(
+          `/api/bigcommerce/sitemap?url=${encodeURIComponent(parsedUrl.baseUrl)}&type=categories&page=${categoryPage}`
+        );
+        const data = await res.json();
+        if (!res.ok || data.error) break;
+        const urls: string[] = data.urls || [];
+        allCategoryUrls.push(...urls);
+        hasMoreCategories = data.hasMore && urls.length > 0;
+        categoryPage++;
+        if (hasMoreCategories) await sleep(200);
+      }
+
+      setBcProductUrls(allProductUrls);
+      setBcCategoryUrls(allCategoryUrls);
+
+      // Convert category URLs to ShopifyCollection-like objects for UI display
+      const categoryCollections: ShopifyCollection[] = allCategoryUrls.map((url, i) => {
+        const slug = url.replace(/^https?:\/\/[^/]+\//, '').replace(/\/$/, '');
+        const title = slug.split('-').map((w: string) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+        return {
+          id: i + 1,
+          handle: slug,
+          title,
+          published_at: new Date().toISOString(),
+        };
+      });
+      setDiscoveredCollections(categoryCollections);
+      setSelectedCollectionHandles(categoryCollections.map((c) => c.handle));
+      // Auto-switch platform detection
+      setDetectedPlatform('bigcommerce');
+
+      addLog(
+        `✓ [BigCommerce] Quét xong! ${allProductUrls.length} sản phẩm, ${allCategoryUrls.length} danh mục.`
+      );
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      addLog(`[BigCommerce] Lỗi: ${msg}`);
+    } finally {
+      setIsScanningBcSitemap(false);
+    }
+  };
+
+  // ─── BigCommerce: Full crawl via sitemap URLs + JSON-LD ─────────────────────
+  const handleStartBigCommerceCrawl = async () => {
+    if (bcProductUrls.length === 0) {
+      alert('Vui lòng quét sitemap trước để lấy danh sách sản phẩm.');
+      return;
+    }
+
+    setIsCrawling(true);
+    isStopRequested.current = false;
+    setProducts([]);
+    setLogs([]);
+    setCurrentPage(0);
+    setCurrentCollectionProgress('');
+    setActiveTab('products');
+
+    const urlsToFetch = [...bcProductUrls];
+    const loadedProductsMap = new Map<string, ShopifyProduct>();
+    const total = typeof maxProductsLimit === 'number' ? Math.min(maxProductsLimit, urlsToFetch.length) : urlsToFetch.length;
+
+    addLog(`[BigCommerce] Bắt đầu cào ${total} sản phẩm từ ${parsedUrl.baseUrl}...`);
+    addLog(`[BigCommerce] Lưu ý: Mỗi sản phẩm yêu cầu 1 request HTTP riêng. Quá trình có thể mất vài phút.`);
+
+    let successCount = 0;
+    let errorCount = 0;
+
+    for (let i = 0; i < total; i++) {
+      if (isStopRequested.current) break;
+
+      const productUrl = urlsToFetch[i];
+      setCurrentPage(i + 1);
+      setProgressStatus(`Đang tải sản phẩm ${i + 1}/${total}...`);
+      setCurrentCollectionProgress(`${i + 1}/${total}`);
+
+      try {
+        const res = await fetch(`/api/bigcommerce/proxy?url=${encodeURIComponent(productUrl)}`);
+        const data = await res.json();
+
+        if (res.status === 429 || data.rateLimited) {
+          addLog(`[BigCommerce] Rate limit tại sản phẩm ${i + 1}. Chờ 4 giây...`);
+          await sleep(4000);
+          // Retry same index
+          i--;
+          continue;
+        }
+
+        if (res.status === 403 || data.blocked) {
+          addLog(`[BigCommerce] Trang ${i + 1} bị chặn (403). Bỏ qua.`);
+          errorCount++;
+          if (requestDelay > 0) await sleep(requestDelay * 2);
+          continue;
+        }
+
+        if (!res.ok || data.error || !data.product) {
+          addLog(`[BigCommerce] Lỗi sản phẩm ${i + 1}: ${data.error || 'Không có dữ liệu JSON-LD'}`);
+          errorCount++;
+          if (requestDelay > 0) await sleep(requestDelay);
+          continue;
+        }
+
+        const product = data.product as ShopifyProduct;
+        const key = String(product.id || product.handle);
+        loadedProductsMap.set(key, product);
+        successCount++;
+
+        const currentList = Array.from(loadedProductsMap.values());
+        setProducts([...currentList]);
+
+        if ((i + 1) % 10 === 0 || i === total - 1) {
+          addLog(
+            `✓ [BigCommerce] ${i + 1}/${total} — Đã cào: ${successCount} thành công, ${errorCount} lỗi`
+          );
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        addLog(`[BigCommerce] Lỗi request sản phẩm ${i + 1}: ${msg}`);
+        errorCount++;
+      }
+
+      if (requestDelay > 0 && !isStopRequested.current) {
+        await sleep(requestDelay);
+      }
+    }
+
+    const finalList = Array.from(loadedProductsMap.values());
+    if (isStopRequested.current) {
+      addLog(`[BigCommerce] Đã dừng. Tổng cào được: ${finalList.length} sản phẩm.`);
+      setProgressStatus('Đã dừng.');
+    } else {
+      addLog(`[BigCommerce] Hoàn tất! ${finalList.length} sản phẩm, ${errorCount} lỗi.`);
+      setProgressStatus(`Hoàn thành BigCommerce! ${finalList.length} sản phẩm.`);
+    }
+    setIsCrawling(false);
   };
 
   // Scan Store Collections
@@ -782,31 +1047,95 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                     />
                   </div>
 
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    onClick={handleScanCollections}
-                    disabled={!parsedUrl.isValid || isScanningCollections || isCrawling}
-                    className="w-full h-9 gap-2 text-xs font-medium border border-border bg-zinc-800/80 hover:bg-zinc-800 text-zinc-200"
-                  >
-                    {isScanningCollections ? (
-                      <>
-                        <RotateCcw className="h-3.5 w-3.5 animate-spin text-zinc-300" />
-                        <span>Đang quét Collections từ store...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Layers className="h-3.5 w-3.5 text-zinc-400" />
-                        <span>Quét danh sách Bộ sưu tập (Collections)</span>
-                      </>
-                    )}
-                  </Button>
+                  {/* Platform Badge */}
+                  {parsedUrl.isValid && (
+                    <>
+                      {isDetectingPlatform && (
+                        <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border bg-zinc-900/80 border-zinc-700/60 text-zinc-400">
+                          <RotateCcw className="h-3.5 w-3.5 animate-spin" />
+                          <span>Đang xác định nền tảng...</span>
+                        </div>
+                      )}
+                      {!isDetectingPlatform && detectedPlatform !== 'unknown' && (
+                        <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border ${
+                          detectedPlatform === 'shopify'
+                            ? 'bg-emerald-950/60 border-emerald-800/60 text-emerald-300'
+                            : 'bg-indigo-950/60 border-indigo-800/60 text-indigo-300'
+                        }`}>
+                          {detectedPlatform === 'shopify' ? (
+                            <><ShieldCheck className="h-3.5 w-3.5" /><span>Shopify Store — API JSON công khai</span></>
+                          ) : (
+                            <><Zap className="h-3.5 w-3.5" /><span>BigCommerce Store — Cào qua Sitemap + JSON-LD</span></>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  {/* Shopify: Scan Collections — show for shopify or unknown */}
+                  {!isDetectingPlatform && (detectedPlatform === 'shopify' || detectedPlatform === 'unknown') && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={handleScanCollections}
+                      disabled={!parsedUrl.isValid || isScanningCollections || isCrawling}
+                      className="w-full h-9 gap-2 text-xs font-medium border border-border bg-zinc-800/80 hover:bg-zinc-800 text-zinc-200"
+                    >
+                      {isScanningCollections ? (
+                        <>
+                          <RotateCcw className="h-3.5 w-3.5 animate-spin text-zinc-300" />
+                          <span>Đang quét Collections từ store...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Layers className="h-3.5 w-3.5 text-zinc-400" />
+                          <span>{detectedPlatform === 'unknown' ? '[Shopify] Quét danh sách Collections' : 'Quét danh sách Bộ sưu tập (Collections)'}</span>
+                        </>
+                      )}
+                    </Button>
+                  )}
+
+                  {/* BigCommerce: Scan Sitemap — show for bigcommerce or unknown */}
+                  {!isDetectingPlatform && (detectedPlatform === 'bigcommerce' || detectedPlatform === 'unknown') && (
+                    <div className="space-y-1.5">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={handleScanBigCommerceSitemap}
+                        disabled={!parsedUrl.isValid || isScanningBcSitemap || isCrawling}
+                        className="w-full h-9 gap-2 text-xs font-medium border border-indigo-700/60 bg-indigo-900/40 hover:bg-indigo-900/60 text-indigo-200"
+                      >
+                        {isScanningBcSitemap ? (
+                          <>
+                            <RotateCcw className="h-3.5 w-3.5 animate-spin text-indigo-300" />
+                            <span>Đang quét Sitemap BigCommerce...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Database className="h-3.5 w-3.5 text-indigo-400" />
+                            <span>{detectedPlatform === 'unknown' ? '[BigCommerce] Quét Sitemap' : 'Quét Sitemap (Sản phẩm & Danh mục)'}</span>
+                          </>
+                        )}
+                      </Button>
+                      {bcProductUrls.length > 0 && (
+                        <div className="flex gap-2 text-[10px] text-zinc-400">
+                          <span className="px-1.5 py-0.5 rounded bg-indigo-950 border border-indigo-800/60 text-indigo-300">
+                            {bcProductUrls.length} sản phẩm
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800">
+                            {bcCategoryUrls.length} danh mục
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Quick Presets */}
                 <div className="pt-1 flex items-center gap-1.5 flex-wrap text-xs">
-                  <span className="text-[11px] text-zinc-500">Mẫu thử:</span>
+                  <span className="text-[11px] text-zinc-500">Shopify:</span>
                   <button
                     type="button"
                     className="px-2 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 border border-zinc-800 text-[11px] transition-colors"
@@ -823,13 +1152,16 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                   >
                     Gymshark
                   </button>
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap text-xs">
+                  <span className="text-[11px] text-zinc-500">BigCommerce:</span>
                   <button
                     type="button"
-                    className="px-2 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 border border-zinc-800 text-[11px] transition-colors"
-                    onClick={() => handleUrlChange('https://shop.fender.com/collections/electric-guitars')}
+                    className="px-2 py-0.5 rounded bg-indigo-900/60 hover:bg-indigo-800/60 text-indigo-300 hover:text-indigo-100 border border-indigo-700/60 text-[11px] transition-colors"
+                    onClick={() => handleUrlChange('https://www.thejollychristmasshop.com')}
                     disabled={isCrawling}
                   >
-                    Fender
+                    Jolly Christmas
                   </button>
                 </div>
 
@@ -1119,6 +1451,24 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                 {/* Primary Action Buttons */}
                 <div className="space-y-2">
                   {!isCrawling ? (
+                    (detectedPlatform === 'bigcommerce' || (detectedPlatform !== 'shopify' && bcProductUrls.length > 0)) ? (
+                      <Button
+                        type="button"
+                        variant="default"
+                        size="lg"
+                        onClick={handleStartBigCommerceCrawl}
+                        disabled={bcProductUrls.length === 0}
+                        className="w-full h-11 text-xs sm:text-sm font-semibold gap-2 bg-indigo-600 hover:bg-indigo-500 text-white"
+                      >
+                        <Zap className="h-4 w-4" />
+                        <span>
+                          {bcProductUrls.length > 0
+                            ? `Cào ${typeof maxProductsLimit === 'number' ? Math.min(maxProductsLimit, bcProductUrls.length) : bcProductUrls.length} sản phẩm BigCommerce`
+                            : 'Quét Sitemap trước để bắt đầu'}
+                        </span>
+                        <ArrowRight className="h-4 w-4 ml-1 opacity-70" />
+                      </Button>
+                    ) : (
                     <Button
                       type="button"
                       variant="default"
@@ -1135,6 +1485,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                       </span>
                       <ArrowRight className="h-4 w-4 ml-1 opacity-70" />
                     </Button>
+                    )
                   ) : (
                     <Button
                       type="button"
