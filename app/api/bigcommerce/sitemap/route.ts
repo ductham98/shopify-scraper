@@ -11,7 +11,17 @@ const USER_AGENTS = [
 function parseLocUrls(xmlText: string): string[] {
   const matches = xmlText.match(/<loc>(.*?)<\/loc>/gi) || [];
   return matches
-    .map((m) => m.replace(/<\/?loc>/gi, '').trim())
+    .map((m) =>
+      m
+        .replace(/<\/?loc>/gi, '')
+        .trim()
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+        .replace(/&apos;/g, "'")
+    )
     .filter(Boolean);
 }
 
@@ -29,7 +39,10 @@ export async function GET(request: NextRequest) {
     const cleanBase = baseUrl.replace(/\/+$/, '');
     let sitemapUrl: string;
 
-    if (type === 'index') {
+    // If url is already a full sitemap link (e.g. from index), fetch directly
+    if (baseUrl.includes('xmlsitemap.php?')) {
+      sitemapUrl = baseUrl;
+    } else if (type === 'index') {
       sitemapUrl = `${cleanBase}/xmlsitemap.php`;
     } else {
       sitemapUrl = `${cleanBase}/xmlsitemap.php?type=${encodeURIComponent(type)}&page=${page}`;
@@ -53,6 +66,15 @@ export async function GET(request: NextRequest) {
     clearTimeout(timeoutId);
 
     if (!res.ok) {
+      // If page > 1 and 404, this simply means there are no more pages
+      if (page > 1 && res.status === 404) {
+        return NextResponse.json({
+          urls: [],
+          hasMore: false,
+          isBigCommerce: true,
+        });
+      }
+
       return NextResponse.json(
         { error: `Không thể tải sitemap (HTTP ${res.status}). Có thể không phải BigCommerce store.` },
         { status: res.status }
@@ -72,15 +94,22 @@ export async function GET(request: NextRequest) {
     const hasMore = type !== 'index' && urls.length >= 200;
 
     let sitemapTypes: string[] = [];
+    let productSitemaps: string[] = [];
+    let categorySitemaps: string[] = [];
+
     if (type === 'index') {
       const typeMatches = xmlText.match(/type=([a-z]+)/g) || [];
       sitemapTypes = Array.from(new Set(typeMatches.map((m) => m.replace('type=', ''))));
+      productSitemaps = urls.filter((u) => u.includes('type=products'));
+      categorySitemaps = urls.filter((u) => u.includes('type=categories'));
     }
 
     return NextResponse.json({
       urls,
       hasMore,
       sitemapTypes,
+      productSitemaps,
+      categorySitemaps,
       isBigCommerce: xmlText.includes('bigcommerce.com') || xmlText.includes('xmlsitemap.php'),
     });
   } catch (err: unknown) {

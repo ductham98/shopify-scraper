@@ -33,24 +33,6 @@ function extractJsonLdBlocks(html: string): Record<string, unknown>[] {
 }
 
 /**
- * Extracts breadcrumb category names from JSON-LD BreadcrumbList.
- */
-function extractCategoriesFromBreadcrumb(blocks: Record<string, unknown>[]): string[] {
-  const breadcrumb = blocks.find((b) => b['@type'] === 'BreadcrumbList');
-  if (!breadcrumb) return [];
-
-  const items = (breadcrumb['itemListElement'] as Array<{ position: number; name: string; item?: string }>) || [];
-  // Skip first (Home) and last (product itself)
-  const categories = items
-    .filter((item) => item.position > 1)
-    .map((item) => item.name)
-    .filter(Boolean);
-
-  // The last item in breadcrumb is the product name, exclude it
-  return categories.slice(0, -1);
-}
-
-/**
  * Decodes HTML entities in a string.
  */
 function decodeHtmlEntities(str: string): string {
@@ -60,12 +42,129 @@ function decodeHtmlEntities(str: string): string {
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
+    .replace(/&#x27;/g, "'")
+    .replace(/&apos;/g, "'")
     .replace(/&nbsp;/g, ' ')
     .replace(/&ldquo;/g, '\u201C')
     .replace(/&rdquo;/g, '\u201D')
     .replace(/&lsquo;/g, '\u2018')
     .replace(/&rsquo;/g, '\u2019')
-    .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(parseInt(code, 10)));
+    .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(parseInt(code, 10)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, code) => String.fromCharCode(parseInt(code, 16)));
+}
+
+/**
+ * Extracts category / collection names from JSON-LD BreadcrumbList, HTML breadcrumbs, and Product schema.
+ */
+function extractCategories(
+  blocks: Record<string, unknown>[],
+  html: string,
+  productTitle?: string
+): string[] {
+  const categories: string[] = [];
+  const normalizedTitle = (productTitle || '').trim().toLowerCase();
+
+  // 1. JSON-LD BreadcrumbList
+  const breadcrumb = blocks.find((b) => b['@type'] === 'BreadcrumbList');
+  if (breadcrumb && Array.isArray(breadcrumb['itemListElement'])) {
+    const rawItems = breadcrumb['itemListElement'] as Array<Record<string, unknown>>;
+    const sortedItems = [...rawItems].sort((a, b) => {
+      const posA = Number(a['position']) || 0;
+      const posB = Number(b['position']) || 0;
+      return posA - posB;
+    });
+
+    for (const it of sortedItems) {
+      let name = '';
+      if (typeof it['name'] === 'string') {
+        name = it['name'];
+      } else if (it['item'] && typeof it['item'] === 'object') {
+        const itemObj = it['item'] as Record<string, unknown>;
+        if (typeof itemObj['name'] === 'string') {
+          name = itemObj['name'];
+        }
+      }
+
+      name = decodeHtmlEntities(name.trim());
+      if (!name) continue;
+
+      const lower = name.toLowerCase();
+      // Skip Home / Trang chủ / Root
+      if (lower === 'home' || lower === 'trang chủ' || lower === 'shop' || lower === 'all') {
+        continue;
+      }
+      // Skip if it matches the product title
+      if (normalizedTitle && (lower === normalizedTitle || (normalizedTitle.includes(lower) && lower.length > 30))) {
+        continue;
+      }
+
+      if (!categories.includes(name)) {
+        categories.push(name);
+      }
+    }
+
+    // Exclude the last item if it is the product itself
+    if (categories.length > 0 && sortedItems.length > 1) {
+      const lastRaw = sortedItems[sortedItems.length - 1];
+      let lastName = '';
+      if (typeof lastRaw['name'] === 'string') lastName = lastRaw['name'];
+      else if (lastRaw['item'] && typeof lastRaw['item'] === 'object') {
+        lastName = String((lastRaw['item'] as Record<string, unknown>)['name'] || '');
+      }
+      lastName = decodeHtmlEntities(lastName.trim());
+      if (categories[categories.length - 1] === lastName && sortedItems.length >= 2) {
+        categories.pop();
+      }
+    }
+  }
+
+  // 2. Fallback: Parse HTML breadcrumbs
+  if (categories.length === 0) {
+    const breadcrumbHtmlMatch =
+      html.match(/<ul[^>]*class=["'][^"']*breadcrumbs?[^"']*["'][^>]*>([\s\S]*?)<\/ul>/i) ||
+      html.match(/<nav[^>]*aria-label=["']breadcrumb["'][^>]*>([\s\S]*?)<\/nav>/i) ||
+      html.match(/<ol[^>]*class=["'][^"']*breadcrumb[^"']*["'][^>]*>([\s\S]*?)<\/ol>/i);
+
+    if (breadcrumbHtmlMatch) {
+      const bHtml = breadcrumbHtmlMatch[1];
+      const liMatches = bHtml.match(/<li[^>]*>([\s\S]*?)<\/li>/gi) || [];
+      for (let idx = 0; idx < liMatches.length; idx++) {
+        const li = liMatches[idx];
+        // Skip last item if active product
+        if (idx === liMatches.length - 1 && (li.includes('is-active') || idx > 1)) {
+          continue;
+        }
+        const textMatch = li
+          .replace(/<svg[\s\S]*?<\/svg>/gi, '')
+          .replace(/<[^>]+>/g, '')
+          .trim();
+        const cleaned = decodeHtmlEntities(textMatch.replace(/\s+/g, ' ').trim());
+        if (!cleaned) continue;
+        const lower = cleaned.toLowerCase();
+        if (lower === 'home' || lower === 'trang chủ') continue;
+        if (!categories.includes(cleaned)) {
+          categories.push(cleaned);
+        }
+      }
+    }
+  }
+
+  // 3. Fallback: Product schema category property
+  if (categories.length === 0) {
+    const productBlock = blocks.find((b) => b['@type'] === 'Product') as Record<string, unknown> | undefined;
+    if (productBlock && typeof productBlock['category'] === 'string') {
+      const rawCat = decodeHtmlEntities(productBlock['category'].trim());
+      const parts = rawCat
+        .split(/[>/,]/)
+        .map((p) => p.trim())
+        .filter((p) => p && p.toLowerCase() !== 'home');
+      for (const p of parts) {
+        if (!categories.includes(p)) categories.push(p);
+      }
+    }
+  }
+
+  return categories;
 }
 
 /**
@@ -161,7 +260,8 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const categories = extractCategoriesFromBreadcrumb(blocks);
+    const productTitle = decodeHtmlEntities(String(productBlock['name'] || ''));
+    const categories = extractCategories(blocks, html, productTitle);
 
     // Extract offer data
     const offers = productBlock['offers'] as Record<string, string> | null;
@@ -190,7 +290,7 @@ export async function GET(request: NextRequest) {
 
     const product = {
       id: String(productBlock['mpn'] || productBlock['sku'] || handle),
-      title: decodeHtmlEntities(String(productBlock['name'] || '')),
+      title: productTitle,
       handle,
       body_html: description,
       vendor: brandName,

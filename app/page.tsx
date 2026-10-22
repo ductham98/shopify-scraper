@@ -247,40 +247,68 @@ export default function HomePage() {
       const allProductUrls: string[] = [];
       const allCategoryUrls: string[] = [];
 
-      // Fetch product sitemap pages
-      let productPage = 1;
-      let hasMoreProducts = true;
-      while (hasMoreProducts) {
-        const res = await fetch(
-          `/api/bigcommerce/sitemap?url=${encodeURIComponent(parsedUrl.baseUrl)}&type=products&page=${productPage}`
-        );
-        const data = await res.json();
-        if (!res.ok || data.error) {
-          addLog(`[BigCommerce] Lỗi khi tải sitemap sản phẩm: ${data.error}`);
-          break;
+      // Fetch index first to check for explicit sub-sitemaps
+      const indexRes = await fetch(
+        `/api/bigcommerce/sitemap?url=${encodeURIComponent(parsedUrl.baseUrl)}&type=index`
+      );
+      const indexData = await indexRes.json();
+      const productSitemaps: string[] = indexData.productSitemaps || [];
+      const categorySitemaps: string[] = indexData.categorySitemaps || [];
+
+      // Fetch product sitemaps
+      if (productSitemaps.length > 0) {
+        for (let i = 0; i < productSitemaps.length; i++) {
+          const smUrl = productSitemaps[i];
+          const res = await fetch(`/api/bigcommerce/sitemap?url=${encodeURIComponent(smUrl)}`);
+          const data = await res.json();
+          const urls: string[] = data.urls || [];
+          allProductUrls.push(...urls);
+          addLog(`[BigCommerce] Sitemap sản phẩm (${i + 1}/${productSitemaps.length}): +${urls.length} URLs (Tổng: ${allProductUrls.length})`);
         }
-        const urls: string[] = data.urls || [];
-        allProductUrls.push(...urls);
-        addLog(`[BigCommerce] Sitemap sản phẩm trang ${productPage}: +${urls.length} URLs (Tổng: ${allProductUrls.length})`);
-        hasMoreProducts = data.hasMore && urls.length > 0;
-        productPage++;
-        if (hasMoreProducts) await sleep(200);
+      } else {
+        let productPage = 1;
+        let hasMoreProducts = true;
+        while (hasMoreProducts) {
+          const res = await fetch(
+            `/api/bigcommerce/sitemap?url=${encodeURIComponent(parsedUrl.baseUrl)}&type=products&page=${productPage}`
+          );
+          const data = await res.json();
+          if (!res.ok || data.error) break;
+          const urls: string[] = data.urls || [];
+          if (urls.length === 0) break;
+          allProductUrls.push(...urls);
+          addLog(`[BigCommerce] Sitemap sản phẩm trang ${productPage}: +${urls.length} URLs (Tổng: ${allProductUrls.length})`);
+          hasMoreProducts = data.hasMore && urls.length > 0;
+          productPage++;
+          if (hasMoreProducts) await sleep(200);
+        }
       }
 
-      // Fetch category sitemap pages
-      let categoryPage = 1;
-      let hasMoreCategories = true;
-      while (hasMoreCategories) {
-        const res = await fetch(
-          `/api/bigcommerce/sitemap?url=${encodeURIComponent(parsedUrl.baseUrl)}&type=categories&page=${categoryPage}`
-        );
-        const data = await res.json();
-        if (!res.ok || data.error) break;
-        const urls: string[] = data.urls || [];
-        allCategoryUrls.push(...urls);
-        hasMoreCategories = data.hasMore && urls.length > 0;
-        categoryPage++;
-        if (hasMoreCategories) await sleep(200);
+      // Fetch category sitemaps
+      if (categorySitemaps.length > 0) {
+        for (let i = 0; i < categorySitemaps.length; i++) {
+          const smUrl = categorySitemaps[i];
+          const res = await fetch(`/api/bigcommerce/sitemap?url=${encodeURIComponent(smUrl)}`);
+          const data = await res.json();
+          const urls: string[] = data.urls || [];
+          allCategoryUrls.push(...urls);
+        }
+      } else {
+        let categoryPage = 1;
+        let hasMoreCategories = true;
+        while (hasMoreCategories) {
+          const res = await fetch(
+            `/api/bigcommerce/sitemap?url=${encodeURIComponent(parsedUrl.baseUrl)}&type=categories&page=${categoryPage}`
+          );
+          const data = await res.json();
+          if (!res.ok || data.error) break;
+          const urls: string[] = data.urls || [];
+          if (urls.length === 0) break;
+          allCategoryUrls.push(...urls);
+          hasMoreCategories = data.hasMore && urls.length > 0;
+          categoryPage++;
+          if (hasMoreCategories) await sleep(200);
+        }
       }
 
       setBcProductUrls(allProductUrls);
@@ -299,7 +327,6 @@ export default function HomePage() {
       });
       setDiscoveredCollections(categoryCollections);
       setSelectedCollectionHandles(categoryCollections.map((c) => c.handle));
-      // Auto-switch platform detection
       setDetectedPlatform('bigcommerce');
 
       addLog(
@@ -315,8 +342,8 @@ export default function HomePage() {
 
   // ─── BigCommerce: Full crawl via sitemap URLs + JSON-LD ─────────────────────
   const handleStartBigCommerceCrawl = async () => {
-    if (bcProductUrls.length === 0) {
-      alert('Vui lòng quét sitemap trước để lấy danh sách sản phẩm.');
+    if (!parsedUrl.isValid) {
+      alert('Vui lòng nhập URL hợp lệ trước.');
       return;
     }
 
@@ -328,80 +355,146 @@ export default function HomePage() {
     setCurrentCollectionProgress('');
     setActiveTab('products');
 
-    const urlsToFetch = [...bcProductUrls];
-    const loadedProductsMap = new Map<string, ShopifyProduct>();
-    const total = typeof maxProductsLimit === 'number' ? Math.min(maxProductsLimit, urlsToFetch.length) : urlsToFetch.length;
+    let urlsToFetch = [...bcProductUrls];
 
-    addLog(`[BigCommerce] Bắt đầu cào ${total} sản phẩm từ ${parsedUrl.baseUrl}...`);
-    addLog(`[BigCommerce] Lưu ý: Mỗi sản phẩm yêu cầu 1 request HTTP riêng. Quá trình có thể mất vài phút.`);
-
-    let successCount = 0;
-    let errorCount = 0;
-
-    for (let i = 0; i < total; i++) {
-      if (isStopRequested.current) break;
-
-      const productUrl = urlsToFetch[i];
-      setCurrentPage(i + 1);
-      setProgressStatus(`Đang tải sản phẩm ${i + 1}/${total}...`);
-      setCurrentCollectionProgress(`${i + 1}/${total}`);
+    // If sitemap has not been scanned yet, auto-scan now so user can crawl in one click
+    if (urlsToFetch.length === 0) {
+      addLog(`[BigCommerce] Đang tự động quét Sitemap từ ${parsedUrl.baseUrl}...`);
+      setProgressStatus('Đang quét Sitemap BigCommerce...');
 
       try {
-        const res = await fetch(`/api/bigcommerce/proxy?url=${encodeURIComponent(productUrl)}`);
-        const data = await res.json();
+        const indexRes = await fetch(
+          `/api/bigcommerce/sitemap?url=${encodeURIComponent(parsedUrl.baseUrl)}&type=index`
+        );
+        const indexData = await indexRes.json();
+        const pSitemaps: string[] = (indexData.productSitemaps && indexData.productSitemaps.length > 0)
+          ? indexData.productSitemaps
+          : [`${parsedUrl.baseUrl.replace(/\/+$/, '')}/xmlsitemap.php?type=products&page=1`];
 
-        if (res.status === 429 || data.rateLimited) {
-          addLog(`[BigCommerce] Rate limit tại sản phẩm ${i + 1}. Chờ 4 giây...`);
-          await sleep(4000);
-          // Retry same index
-          i--;
-          continue;
+        const allProductUrls: string[] = [];
+        for (const smUrl of pSitemaps) {
+          if (isStopRequested.current) break;
+          const res = await fetch(`/api/bigcommerce/sitemap?url=${encodeURIComponent(smUrl)}`);
+          const data = await res.json();
+          if (data.urls && Array.isArray(data.urls)) {
+            allProductUrls.push(...data.urls);
+          }
         }
 
-        if (res.status === 403 || data.blocked) {
-          addLog(`[BigCommerce] Trang ${i + 1} bị chặn (403). Bỏ qua.`);
-          errorCount++;
-          if (requestDelay > 0) await sleep(requestDelay * 2);
-          continue;
+        if (allProductUrls.length === 0) {
+          addLog('[BigCommerce] Không tìm thấy sản phẩm nào trong sitemap.');
+          setIsCrawling(false);
+          setProgressStatus('Không tìm thấy sản phẩm.');
+          return;
         }
 
-        if (!res.ok || data.error || !data.product) {
-          addLog(`[BigCommerce] Lỗi sản phẩm ${i + 1}: ${data.error || 'Không có dữ liệu JSON-LD'}`);
-          errorCount++;
-          if (requestDelay > 0) await sleep(requestDelay);
-          continue;
-        }
-
-        const product = data.product as ShopifyProduct;
-        const key = String(product.id || product.handle);
-        loadedProductsMap.set(key, product);
-        successCount++;
-
-        const currentList = Array.from(loadedProductsMap.values());
-        setProducts([...currentList]);
-
-        if ((i + 1) % 10 === 0 || i === total - 1) {
-          addLog(
-            `✓ [BigCommerce] ${i + 1}/${total} — Đã cào: ${successCount} thành công, ${errorCount} lỗi`
-          );
-        }
-      } catch (err: unknown) {
+        setBcProductUrls(allProductUrls);
+        urlsToFetch = allProductUrls;
+        addLog(`✓ [BigCommerce] Tìm thấy ${allProductUrls.length} sản phẩm từ Sitemap. Bắt đầu cào chi tiết...`);
+      } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        addLog(`[BigCommerce] Lỗi request sản phẩm ${i + 1}: ${msg}`);
-        errorCount++;
-      }
-
-      if (requestDelay > 0 && !isStopRequested.current) {
-        await sleep(requestDelay);
+        addLog(`[BigCommerce] Lỗi khi quét sitemap tự động: ${msg}`);
+        setIsCrawling(false);
+        return;
       }
     }
 
+    const total = typeof maxProductsLimit === 'number' ? Math.min(maxProductsLimit, urlsToFetch.length) : urlsToFetch.length;
+    addLog(`[BigCommerce] Bắt đầu cào ${total} sản phẩm kèm Collection từ ${parsedUrl.baseUrl}...`);
+
+    const loadedProductsMap = new Map<string, ShopifyProduct>();
+    let successCount = 0;
+    let errorCount = 0;
+    let currentIndex = 0;
+
+    // Controlled concurrent worker pool (3 parallel workers for smooth crawling and rate safety)
+    const CONCURRENCY = 3;
+    const workers = Array.from({ length: Math.min(CONCURRENCY, total) }, async () => {
+      while (currentIndex < total && !isStopRequested.current) {
+        const i = currentIndex++;
+        const productUrl = urlsToFetch[i];
+
+        setCurrentPage(loadedProductsMap.size + 1);
+        setProgressStatus(`Đang tải sản phẩm ${loadedProductsMap.size + 1}/${total}...`);
+        setCurrentCollectionProgress(`${loadedProductsMap.size + 1}/${total}`);
+
+        try {
+          const res = await fetch(`/api/bigcommerce/proxy?url=${encodeURIComponent(productUrl)}`);
+          const data = await res.json();
+
+          if (res.status === 429 || data.rateLimited) {
+            addLog(`[BigCommerce] Rate limit tại sản phẩm ${i + 1}. Chờ 4 giây...`);
+            await sleep(4000);
+            currentIndex--; // Retry
+            continue;
+          }
+
+          if (res.status === 403 || data.blocked) {
+            addLog(`[BigCommerce] Bỏ qua sản phẩm ${i + 1}: Trang bị chặn (403).`);
+            errorCount++;
+            continue;
+          }
+
+          if (!res.ok || data.error || !data.product) {
+            addLog(`[BigCommerce] Bỏ qua sản phẩm ${i + 1}: ${data.error || 'Không có dữ liệu JSON-LD'}`);
+            errorCount++;
+            continue;
+          }
+
+          const product = data.product as ShopifyProduct;
+          const key = String(product.id || product.handle);
+          loadedProductsMap.set(key, product);
+          successCount++;
+
+          // Real-time UI update: immediately show product in table with its collection
+          setProducts(Array.from(loadedProductsMap.values()));
+
+          // Dynamically add newly discovered collection(s) to collections state
+          if (product.collections && product.collections.length > 0) {
+            setDiscoveredCollections((prev) => {
+              const existingTitles = new Set(prev.map((c) => c.title.toLowerCase()));
+              const newItems: ShopifyCollection[] = [];
+              for (const catName of product.collections!) {
+                if (!existingTitles.has(catName.toLowerCase())) {
+                  existingTitles.add(catName.toLowerCase());
+                  const slug = catName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+                  newItems.push({
+                    id: prev.length + newItems.length + 1,
+                    handle: slug || `col-${Date.now()}`,
+                    title: catName,
+                    published_at: new Date().toISOString(),
+                  });
+                }
+              }
+              return newItems.length > 0 ? [...prev, ...newItems] : prev;
+            });
+          }
+
+          // Live log showing product title and its collection(s)
+          const colBadge = product.collections && product.collections.length > 0
+            ? ` [Collection: ${product.collections.join(' > ')}]`
+            : '';
+          addLog(`✓ [BigCommerce] ${loadedProductsMap.size}/${total}: "${product.title.slice(0, 32)}..."${colBadge}`);
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          addLog(`[BigCommerce] Lỗi request sản phẩm ${i + 1}: ${msg}`);
+          errorCount++;
+        }
+
+        if (requestDelay > 0 && !isStopRequested.current) {
+          await sleep(requestDelay);
+        }
+      }
+    });
+
+    await Promise.all(workers);
+
     const finalList = Array.from(loadedProductsMap.values());
     if (isStopRequested.current) {
-      addLog(`[BigCommerce] Đã dừng. Tổng cào được: ${finalList.length} sản phẩm.`);
+      addLog(`[BigCommerce] Đã dừng. Tổng cào được: ${finalList.length} sản phẩm kèm Collection.`);
       setProgressStatus('Đã dừng.');
     } else {
-      addLog(`[BigCommerce] Hoàn tất! ${finalList.length} sản phẩm, ${errorCount} lỗi.`);
+      addLog(`[BigCommerce] Hoàn tất! ${finalList.length} sản phẩm kèm Collection, ${errorCount} lỗi.`);
       setProgressStatus(`Hoàn thành BigCommerce! ${finalList.length} sản phẩm.`);
     }
     setIsCrawling(false);
@@ -697,10 +790,37 @@ export default function HomePage() {
           } else {
             for (const prod of pageProducts) {
               const key = String(prod.id || prod.handle);
-              if (!prod.collections) {
-                prod.collections = collectionHandle ? [collectionHandle] : ['All'];
+              if (!prod.collections || prod.collections.length === 0) {
+                if (prod.product_type && prod.product_type.trim()) {
+                  prod.collections = [prod.product_type.trim()];
+                } else if (collectionHandle) {
+                  prod.collections = [collectionHandle];
+                } else {
+                  prod.collections = ['All'];
+                }
               }
               loadedProductsMap.set(key, prod);
+
+              // Dynamically register collection if not 'All'
+              if (prod.collections && prod.collections.length > 0 && !prod.collections.includes('All')) {
+                setDiscoveredCollections((prev) => {
+                  const existingTitles = new Set(prev.map((c) => c.title.toLowerCase()));
+                  const newItems: ShopifyCollection[] = [];
+                  for (const catName of prod.collections!) {
+                    if (!existingTitles.has(catName.toLowerCase())) {
+                      existingTitles.add(catName.toLowerCase());
+                      const slug = catName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+                      newItems.push({
+                        id: prev.length + newItems.length + 1,
+                        handle: slug || `col-${Date.now()}`,
+                        title: catName,
+                        published_at: new Date().toISOString(),
+                      });
+                    }
+                  }
+                  return newItems.length > 0 ? [...prev, ...newItems] : prev;
+                });
+              }
             }
 
             const currentList = Array.from(loadedProductsMap.values());
@@ -1457,14 +1577,14 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                         variant="default"
                         size="lg"
                         onClick={handleStartBigCommerceCrawl}
-                        disabled={bcProductUrls.length === 0}
+                        disabled={!parsedUrl.isValid}
                         className="w-full h-11 text-xs sm:text-sm font-semibold gap-2 bg-indigo-600 hover:bg-indigo-500 text-white"
                       >
                         <Zap className="h-4 w-4" />
                         <span>
                           {bcProductUrls.length > 0
                             ? `Cào ${typeof maxProductsLimit === 'number' ? Math.min(maxProductsLimit, bcProductUrls.length) : bcProductUrls.length} sản phẩm BigCommerce`
-                            : 'Quét Sitemap trước để bắt đầu'}
+                            : 'Bắt đầu cào sản phẩm BigCommerce'}
                         </span>
                         <ArrowRight className="h-4 w-4 ml-1 opacity-70" />
                       </Button>
