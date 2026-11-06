@@ -17,7 +17,7 @@ async function main() {
     throw new Error('Wise rates failed to fetch');
   }
 
-  const sampleProducts: ShopifyProduct[] = [
+  const sampleProducts = [
     {
       id: 1,
       title: 'Canadian Maple Jacket',
@@ -38,12 +38,13 @@ async function main() {
           title: 'M',
           price: '100.00',
           sku: 'CA-JKT-M',
+          position: 1,
           inventory_quantity: 10,
           requires_shipping: true,
           taxable: true,
         },
       ],
-      images: [{ id: 1, src: 'https://example.com/jacket.jpg' }],
+      images: [{ id: 1, position: 1, src: 'https://example.com/jacket.jpg' }],
     },
     {
       id: 2,
@@ -65,12 +66,13 @@ async function main() {
           title: 'L',
           price: '50.00',
           sku: 'UK-COAT-L',
+          position: 1,
           inventory_quantity: 5,
           requires_shipping: true,
           taxable: true,
         },
       ],
-      images: [{ id: 2, src: 'https://example.com/coat.jpg' }],
+      images: [{ id: 2, position: 1, src: 'https://example.com/coat.jpg' }],
     },
     {
       id: 3,
@@ -92,18 +94,22 @@ async function main() {
           title: 'One Size',
           price: '80.00',
           sku: 'FR-SCARF',
+          position: 1,
           inventory_quantity: 20,
           requires_shipping: true,
           taxable: true,
         },
       ],
-      images: [{ id: 3, src: 'https://example.com/scarf.jpg' }],
+      images: [{ id: 3, position: 1, src: 'https://example.com/scarf.jpg' }],
     },
-  ];
+  ] as unknown as ShopifyProduct[];
 
   const exportConfig: ExportConfig = {
     status: 'active',
     priceMultiplier: 1.0,
+    customTag: '',
+    vendorOverride: '',
+    autoAddCollectionToTags: true,
     targetMarket: 'US',
     targetCurrency: 'USD',
     defaultInventoryQty: 100,

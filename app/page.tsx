@@ -35,6 +35,7 @@ import {
   Link2,
   Coins,
   ArrowRightLeft,
+  FolderPlus,
 } from 'lucide-react';
 import JSZip from 'jszip';
 import {
@@ -121,6 +122,7 @@ function ScraperApp() {
     priceMultiplier: 1.0,
     customTag: '',
     vendorOverride: '',
+    targetCollection: '',
     defaultInventoryQty: 100,
     includeImages: true,
     includeCollectionColumn: true, // Default: includes collection column
@@ -1099,6 +1101,16 @@ function ScraperApp() {
           }
         }
 
+        // Attach custom collection if user specified one
+        if (exportConfig.targetCollection?.trim()) {
+          const customCol = exportConfig.targetCollection.trim();
+          if (!product.collections) {
+            product.collections = [customCol];
+          } else if (!product.collections.includes(customCol)) {
+            product.collections.push(customCol);
+          }
+        }
+
         // Calculate product-specific live exchange rate from Wise
         let productRate = 1.0;
         if (effectiveTargetCurrency !== 'ORIGINAL') {
@@ -1211,7 +1223,10 @@ function ScraperApp() {
     const blob = new Blob([csvString], { type: 'text/csv;charset=utf-8;' });
     const filename = `shopify_products_${getStoreIdentifier()}_${Date.now()}.csv`;
     downloadBlob(blob, filename);
-    addLog(`Đã tải xuống file CSV sản phẩm: ${filename} (Cột Collection: ${exportConfig.includeCollectionColumn ? 'CÓ' : 'KHÔNG'})`);
+    const colNotice = exportConfig.targetCollection?.trim()
+      ? ` | Custom Collection: "${exportConfig.targetCollection.trim()}"`
+      : '';
+    addLog(`Đã tải xuống file CSV sản phẩm: ${filename} (Cột Collection: ${exportConfig.includeCollectionColumn ? 'CÓ' : 'KHÔNG'}${colNotice})`);
   };
 
   const handleExportCollectionCsv = () => {
@@ -1258,6 +1273,9 @@ function ScraperApp() {
 
     // 2. Discover all distinct collections present in the scraped products
     const presentCollections = new Set<string>();
+    if (exportConfig.targetCollection?.trim()) {
+      presentCollections.add(exportConfig.targetCollection.trim());
+    }
     for (const p of products) {
       if (p.collections && Array.isArray(p.collections)) {
         for (const c of p.collections) {
@@ -1952,6 +1970,57 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                   </div>
                 </div>
 
+                {/* Custom Collection Option */}
+                <div className="p-3.5 rounded-lg bg-zinc-900/90 border border-border space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <label htmlFor="custom-collection-input" className="font-semibold text-zinc-200 flex items-center gap-1.5 cursor-pointer">
+                      <FolderPlus className="h-3.5 w-3.5 text-indigo-400" />
+                      <span>{t('settings.custom_collection.label')}</span>
+                    </label>
+                    {exportConfig.targetCollection?.trim() ? (
+                      <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-indigo-950/70 border border-indigo-800/70 text-indigo-300">
+                        {exportConfig.targetCollection.trim()}
+                      </span>
+                    ) : (
+                      <span className="text-[11px] text-zinc-500 italic">
+                        {t('settings.custom_collection.skipped')}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="relative">
+                    <Input
+                      id="custom-collection-input"
+                      type="text"
+                      placeholder={t('settings.custom_collection.placeholder')}
+                      value={exportConfig.targetCollection || ''}
+                      onChange={(e) =>
+                        setExportConfig({ ...exportConfig, targetCollection: e.target.value })
+                      }
+                      className="h-9 text-xs bg-zinc-950 border-border text-zinc-100 placeholder:text-zinc-500 focus:ring-1 focus:ring-zinc-400 pr-8"
+                    />
+                    {exportConfig.targetCollection?.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => setExportConfig({ ...exportConfig, targetCollection: '' })}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-zinc-400 hover:text-zinc-200 px-1 py-0.5"
+                        title="Xóa để bỏ qua"
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+
+                  <p className="text-[11px] text-zinc-400 flex items-start gap-1.5 leading-relaxed pt-0.5">
+                    <Layers className="h-3.5 w-3.5 text-indigo-400 shrink-0 mt-0.5" />
+                    <span>
+                      {exportConfig.targetCollection?.trim()
+                        ? `Toàn bộ sản phẩm trong file CSV tải về sẽ được tự động gán vào bộ sưu tập "${exportConfig.targetCollection.trim()}".`
+                        : t('settings.custom_collection.hint')}
+                    </span>
+                  </p>
+                </div>
+
                 {/* Advanced Drawer */}
                 {isAdvancedOpen && (
                   <div className="space-y-3 p-3.5 rounded-lg bg-zinc-900/60 border border-border text-xs">
@@ -2424,15 +2493,26 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                                 </TableCell>
                                 <TableCell className="max-w-[180px]">
                                   <div className="flex flex-wrap gap-1">
-                                    {prod.collections && prod.collections.length > 0 ? (
-                                      prod.collections.map((cName, cIdx) => (
-                                        <Badge key={cIdx} variant="secondary" className="text-[10px] px-1.5 py-0 font-normal bg-zinc-800 text-zinc-300 border-zinc-700">
-                                          {cName}
-                                        </Badge>
-                                      ))
-                                    ) : (
-                                      <span className="text-xs text-zinc-500">-</span>
+                                    {exportConfig.targetCollection?.trim() && (
+                                      <Badge
+                                        variant="secondary"
+                                        className="text-[10px] px-1.5 py-0 font-medium bg-indigo-950/80 text-indigo-300 border border-indigo-700/70"
+                                        title="Custom Collection được gán vào file tải về"
+                                      >
+                                        ★ {exportConfig.targetCollection.trim()}
+                                      </Badge>
                                     )}
+                                    {prod.collections && prod.collections.length > 0 ? (
+                                      prod.collections
+                                        .filter((c) => c.toLowerCase() !== exportConfig.targetCollection?.trim().toLowerCase())
+                                        .map((cName, cIdx) => (
+                                          <Badge key={cIdx} variant="secondary" className="text-[10px] px-1.5 py-0 font-normal bg-zinc-800 text-zinc-300 border-zinc-700">
+                                            {cName}
+                                          </Badge>
+                                        ))
+                                    ) : !exportConfig.targetCollection?.trim() ? (
+                                      <span className="text-xs text-zinc-500">-</span>
+                                    ) : null}
                                   </div>
                                 </TableCell>
                                 <TableCell className="text-xs text-zinc-400">{prod.vendor || '-'}</TableCell>

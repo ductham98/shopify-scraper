@@ -139,16 +139,22 @@ export function generateShopifyProductCsv(products: ShopifyProduct[], config: Ex
     // Therefore, if targetCollection is specified, use that; otherwise use the primary/first collection.
     // To ensure products are grouped into all their collections in Shopify, all collections
     // are automatically added to the "Tags" column so Shopify Automated Collections work seamlessly.
-    const collectionVal = config.targetCollection
-      ? config.targetCollection.trim()
+    const customCol = config.targetCollection?.trim();
+    const collectionVal = customCol
+      ? customCol
       : (product.collections && product.collections.length > 0)
         ? String(product.collections[0]).trim()
         : '';
 
+    const effectiveCollections = [
+      ...(product.collections || []),
+      ...(customCol ? [customCol] : []),
+    ];
+
     const tags = normalizeTags(
       product.tags,
       config.customTag,
-      config.autoAddCollectionToTags !== false ? product.collections : undefined
+      config.autoAddCollectionToTags !== false ? effectiveCollections : undefined
     );
     const published = 'true';
     const status = config.status === 'original' ? (product.status || 'active') : config.status;
@@ -327,6 +333,9 @@ export function generateShopifyProductCsvForCollection(
   const lowerTitle = cleanTitle.toLowerCase();
 
   const matchingProducts = products.filter((p) => {
+    if (config.targetCollection?.trim().toLowerCase() === lowerTitle) {
+      return true;
+    }
     if (!p.collections || p.collections.length === 0) return false;
     return p.collections.some((c) => c.trim().toLowerCase() === lowerTitle);
   });
