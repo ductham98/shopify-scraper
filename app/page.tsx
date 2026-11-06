@@ -66,8 +66,11 @@ import {
   TableRow,
   TableCell,
 } from '../components/ui/table';
+import { LanguageProvider, useTranslation, LanguageSwitcher } from '../lib/i18n';
 
-export default function HomePage() {
+function ScraperApp() {
+  const { t } = useTranslation();
+
   // Input & Configuration state
   const [urlInput, setUrlInput] = useState('');
   const [collectionHandle, setCollectionHandle] = useState<string>('');
@@ -234,7 +237,7 @@ export default function HomePage() {
   // ─── BigCommerce: Scan sitemap for product & category URLs ────────────────
   const handleScanBigCommerceSitemap = async () => {
     if (!parsedUrl.isValid) {
-      alert('Vui lòng nhập URL hợp lệ trước.');
+      alert(t('alert.invalid_url'));
       return;
     }
 
@@ -343,7 +346,7 @@ export default function HomePage() {
   // ─── BigCommerce: Full crawl via sitemap URLs + JSON-LD ─────────────────────
   const handleStartBigCommerceCrawl = async () => {
     if (!parsedUrl.isValid) {
-      alert('Vui lòng nhập URL hợp lệ trước.');
+      alert(t('alert.invalid_url'));
       return;
     }
 
@@ -503,7 +506,7 @@ export default function HomePage() {
   // Scan Store Collections
   const handleScanCollections = async () => {
     if (!parsedUrl.isValid) {
-      alert(parsedUrl.errorMessage || 'Vui lòng nhập URL hợp lệ trước khi quét Collections.');
+      alert(parsedUrl.errorMessage || t('alert.invalid_url'));
       return;
     }
 
@@ -550,12 +553,12 @@ export default function HomePage() {
         setCollectionMode('custom');
       } else {
         addLog('Không tìm thấy Bộ sưu tập công khai nào hoặc store chưa tạo collection.');
-        alert('Không tìm thấy Bộ sưu tập nào từ store này. Bạn vẫn có thể cào toàn bộ sản phẩm của store.');
+        alert(t('alert.no_collections_found'));
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       addLog(`Lỗi khi quét Collections: ${msg}`);
-      alert(`Không thể tải Collections: ${msg}`);
+      alert(t('alert.collections_fetch_failed', { msg }));
     } finally {
       setIsScanningCollections(false);
     }
@@ -582,12 +585,12 @@ export default function HomePage() {
   // Start Crawl Process
   const handleStartCrawl = async () => {
     if (!parsedUrl.isValid) {
-      alert(parsedUrl.errorMessage || 'Vui lòng nhập URL cửa hàng hợp lệ.');
+      alert(parsedUrl.errorMessage || t('alert.invalid_url'));
       return;
     }
 
     if (collectionMode === 'custom' && selectedCollectionHandles.length === 0) {
-      alert('Vui lòng chọn ít nhất 1 Bộ sưu tập để tải, hoặc chuyển sang chế độ "Cào Toàn Bộ Store".');
+      alert(t('alert.select_one_collection'));
       return;
     }
 
@@ -666,7 +669,7 @@ export default function HomePage() {
 
             if (res.status === 403 || data.blocked) {
               addLog('LỖI: Store có bảo vệ Cloudflare hoặc chặn public JSON endpoint.');
-              alert('Cửa hàng này chặn truy cập công khai hoặc được bảo vệ bằng Cloudflare/Captcha.');
+              alert(t('alert.cloudflare_blocked'));
               isStopRequested.current = true;
               break;
             }
@@ -773,7 +776,7 @@ export default function HomePage() {
 
           if (res.status === 403 || data.blocked) {
             addLog('LỖI: Store có bảo vệ Cloudflare hoặc chặn public JSON endpoint.');
-            alert('Cửa hàng này chặn truy cập công khai hoặc được bảo vệ bằng Cloudflare/Captcha.');
+            alert(t('alert.cloudflare_blocked'));
             break;
           }
 
@@ -900,7 +903,7 @@ export default function HomePage() {
   const handleExportCollectionCsv = () => {
     const list = collections.length > 0 ? collections : discoveredCollections;
     if (list.length === 0) {
-      alert('Không có dữ liệu Collections để xuất. Bạn có thể bấm "Quét danh sách Collections" trước.');
+      alert(t('alert.no_collections_to_export'));
       return;
     }
     const csvString = generateShopifyCollectionCsv(list);
@@ -1090,30 +1093,31 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-bold text-base tracking-tight text-zinc-100">
-                  Shopify Data Studio
+                  {t('header.title')}
                 </span>
                 <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 border border-zinc-700/60">
                   v2.2
                 </span>
               </div>
               <p className="text-xs text-zinc-400 hidden sm:block">
-                Harvester, Multi-Collection Mapping & CSV Exporter
+                {t('header.subtitle')}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
+            <LanguageSwitcher />
             <Badge variant="outline" className="hidden md:inline-flex gap-1.5 py-1 px-2.5 bg-zinc-900 border-zinc-800 text-zinc-300 font-mono text-[11px]">
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-              <span>100% Schema Valid</span>
+              <span>{t('header.badge.schema')}</span>
             </Badge>
             <Badge variant="outline" className="hidden lg:inline-flex gap-1.5 py-1 px-2.5 bg-zinc-900 border-zinc-800 text-zinc-300 font-mono text-[11px]">
               <FileSpreadsheet className="h-3.5 w-3.5 text-sky-400" />
-              <span>Default Collection Column</span>
+              <span>{t('header.badge.column')}</span>
             </Badge>
             <Badge variant="outline" className="gap-1.5 py-1 px-2.5 bg-zinc-900 border-zinc-800 text-zinc-300 font-mono text-[11px]">
               <Rocket className="h-3.5 w-3.5 text-zinc-400" />
-              <span>Vercel Ready</span>
+              <span>{t('header.badge.deploy')}</span>
             </Badge>
           </div>
         </div>
@@ -1137,7 +1141,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                       01
                     </span>
                     <CardTitle className="text-sm font-semibold text-zinc-100">
-                      Cửa hàng & Bộ sưu tập
+                      {t('card1.title')}
                     </CardTitle>
                   </div>
                   {parsedUrl.isValid && (
@@ -1147,7 +1151,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                   )}
                 </div>
                 <CardDescription className="text-xs text-zinc-400 mt-1">
-                  Nhập URL store hoặc link collection để khám phá danh mục.
+                  {t('card1.desc')}
                 </CardDescription>
               </CardHeader>
 
@@ -1159,7 +1163,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                     <Input
                       id="url-input"
                       type="text"
-                      placeholder="https://allbirds.com hoặc store link..."
+                      placeholder={t('input.url.placeholder')}
                       className="pl-9 h-10 text-xs sm:text-sm bg-zinc-900/80 border-border text-zinc-100 placeholder:text-zinc-500 font-mono focus-visible:ring-zinc-400"
                       value={urlInput}
                       onChange={(e) => handleUrlChange(e.target.value)}
@@ -1173,7 +1177,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                       {isDetectingPlatform && (
                         <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border bg-zinc-900/80 border-zinc-700/60 text-zinc-400">
                           <RotateCcw className="h-3.5 w-3.5 animate-spin" />
-                          <span>Đang xác định nền tảng...</span>
+                          <span>{t('platform.detecting')}</span>
                         </div>
                       )}
                       {!isDetectingPlatform && detectedPlatform !== 'unknown' && (
@@ -1183,9 +1187,9 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                             : 'bg-indigo-950/60 border-indigo-800/60 text-indigo-300'
                         }`}>
                           {detectedPlatform === 'shopify' ? (
-                            <><ShieldCheck className="h-3.5 w-3.5" /><span>Shopify Store — API JSON công khai</span></>
+                            <><ShieldCheck className="h-3.5 w-3.5" /><span>{t('platform.shopify')}</span></>
                           ) : (
-                            <><Zap className="h-3.5 w-3.5" /><span>BigCommerce Store — Cào qua Sitemap + JSON-LD</span></>
+                            <><Zap className="h-3.5 w-3.5" /><span>{t('platform.bigcommerce')}</span></>
                           )}
                         </div>
                       )}
@@ -1205,12 +1209,12 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                       {isScanningCollections ? (
                         <>
                           <RotateCcw className="h-3.5 w-3.5 animate-spin text-zinc-300" />
-                          <span>Đang quét Collections từ store...</span>
+                          <span>{t('button.scanning_collections')}</span>
                         </>
                       ) : (
                         <>
                           <Layers className="h-3.5 w-3.5 text-zinc-400" />
-                          <span>{detectedPlatform === 'unknown' ? '[Shopify] Quét danh sách Collections' : 'Quét danh sách Bộ sưu tập (Collections)'}</span>
+                          <span>{t('button.scan_collections')}</span>
                         </>
                       )}
                     </Button>
@@ -1230,22 +1234,22 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                         {isScanningBcSitemap ? (
                           <>
                             <RotateCcw className="h-3.5 w-3.5 animate-spin text-indigo-300" />
-                            <span>Đang quét Sitemap BigCommerce...</span>
+                            <span>{t('button.scanning_sitemap')}</span>
                           </>
                         ) : (
                           <>
                             <Database className="h-3.5 w-3.5 text-indigo-400" />
-                            <span>{detectedPlatform === 'unknown' ? '[BigCommerce] Quét Sitemap' : 'Quét Sitemap (Sản phẩm & Danh mục)'}</span>
+                            <span>{t('button.scan_sitemap')}</span>
                           </>
                         )}
                       </Button>
                       {bcProductUrls.length > 0 && (
                         <div className="flex gap-2 text-[10px] text-zinc-400">
                           <span className="px-1.5 py-0.5 rounded bg-indigo-950 border border-indigo-800/60 text-indigo-300">
-                            {bcProductUrls.length} sản phẩm
+                            {t('badge.products_count', { count: bcProductUrls.length })}
                           </span>
                           <span className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800">
-                            {bcCategoryUrls.length} danh mục
+                            {t('badge.categories_count', { count: bcCategoryUrls.length })}
                           </span>
                         </div>
                       )}
@@ -1255,7 +1259,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
 
                 {/* Quick Presets */}
                 <div className="pt-1 flex items-center gap-1.5 flex-wrap text-xs">
-                  <span className="text-[11px] text-zinc-500">Shopify:</span>
+                  <span className="text-[11px] text-zinc-500">{t('presets.shopify')}</span>
                   <button
                     type="button"
                     className="px-2 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 border border-zinc-800 text-[11px] transition-colors"
@@ -1274,7 +1278,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                   </button>
                 </div>
                 <div className="flex items-center gap-1.5 flex-wrap text-xs">
-                  <span className="text-[11px] text-zinc-500">BigCommerce:</span>
+                  <span className="text-[11px] text-zinc-500">{t('presets.bigcommerce')}</span>
                   <button
                     type="button"
                     className="px-2 py-0.5 rounded bg-indigo-900/60 hover:bg-indigo-800/60 text-indigo-300 hover:text-indigo-100 border border-indigo-700/60 text-[11px] transition-colors"
@@ -1289,11 +1293,11 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                 {parsedUrl.isValid && (
                   <div className="p-3 rounded-lg bg-zinc-900/90 border border-border space-y-2.5">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="text-zinc-400 font-medium">Chế độ tải:</span>
+                      <span className="text-zinc-400 font-medium">{t('scope.label')}</span>
                       <span className="text-zinc-200 font-mono text-[11px]">
                         {collectionMode === 'all'
-                          ? 'Toàn bộ cửa hàng'
-                          : `${selectedCollectionHandles.length}/${discoveredCollections.length} Collection`}
+                          ? t('scope.all_desc')
+                          : t('scope.custom_desc', { selected: selectedCollectionHandles.length, total: discoveredCollections.length })}
                       </span>
                     </div>
 
@@ -1308,7 +1312,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                         onClick={() => setCollectionMode('all')}
                         disabled={isCrawling}
                       >
-                        Toàn bộ Store
+                        {t('scope.all_label')}
                       </button>
                       <button
                         type="button"
@@ -1325,7 +1329,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                         }}
                         disabled={isCrawling}
                       >
-                        Theo Collection
+                        {t('scope.custom_label')}
                       </button>
                     </div>
                   </div>
@@ -1337,7 +1341,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-semibold text-zinc-200 flex items-center gap-1.5">
                         <Layers className="h-3.5 w-3.5 text-zinc-400" />
-                        <span>Bộ sưu tập ({discoveredCollections.length})</span>
+                        <span>{t('collections.title', { count: discoveredCollections.length })}</span>
                       </span>
                       <div className="flex items-center gap-1">
                         <button
@@ -1346,7 +1350,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                           disabled={isCrawling}
                           className="text-[11px] text-zinc-400 hover:text-zinc-200 px-1.5 py-0.5 rounded hover:bg-zinc-800"
                         >
-                          Chọn tất cả
+                          {t('collections.select_all')}
                         </button>
                         <span className="text-zinc-600">|</span>
                         <button
@@ -1355,7 +1359,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                           disabled={isCrawling}
                           className="text-[11px] text-zinc-400 hover:text-zinc-200 px-1.5 py-0.5 rounded hover:bg-zinc-800"
                         >
-                          Bỏ chọn
+                          {t('collections.deselect_all')}
                         </button>
                       </div>
                     </div>
@@ -1364,7 +1368,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                       <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-500" />
                       <Input
                         type="text"
-                        placeholder="Lọc tên collection..."
+                        placeholder={t('collections.search_placeholder')}
                         value={collectionSearchQuery}
                         onChange={(e) => setCollectionSearchQuery(e.target.value)}
                         className="pl-8 h-8 text-xs bg-zinc-900 border-border"
@@ -1375,9 +1379,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                     <div className="max-h-56 overflow-y-auto space-y-1 pr-1 divide-y divide-border/20 border border-border/60 rounded-md p-1 bg-zinc-950/40">
                       {filteredDiscoveredCollections.length === 0 ? (
                         <div className="py-4 text-center text-xs text-zinc-500">
-                          {discoveredCollections.length === 0
-                            ? 'Chưa quét danh sách. Bấm "Quét danh sách" ở trên.'
-                            : 'Không tìm thấy collection phù hợp.'}
+                          {t('collections.empty_hint')}
                         </div>
                       ) : (
                         filteredDiscoveredCollections.map((col) => {
@@ -1445,7 +1447,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                       02
                     </span>
                     <CardTitle className="text-sm font-semibold text-zinc-100">
-                      Thiết lập & Khởi chạy
+                      {t('card2.title')}
                     </CardTitle>
                   </div>
                   <button
@@ -1454,7 +1456,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                     className="text-xs text-zinc-400 hover:text-zinc-200 flex items-center gap-1"
                   >
                     <SlidersHorizontal className="h-3 w-3" />
-                    <span>{isAdvancedOpen ? 'Thu gọn' : 'Tùy chọn'}</span>
+                    <span>{isAdvancedOpen ? '▲' : t('advanced.toggle')}</span>
                     {isAdvancedOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
                   </button>
                 </div>
@@ -1466,7 +1468,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                   <div className="space-y-3 p-3.5 rounded-lg bg-zinc-900/60 border border-border text-xs">
                     <div className="grid grid-cols-2 gap-3">
                       <div className="space-y-1">
-                        <label className="text-[11px] font-medium text-zinc-400">Giới hạn sản phẩm</label>
+                        <label className="text-[11px] font-medium text-zinc-400">{t('settings.limit.label')}</label>
                         <select
                           className="w-full h-8 rounded border border-border bg-zinc-950 px-2 text-xs text-zinc-200 focus:outline-none"
                           value={maxProductsLimit}
@@ -1475,17 +1477,17 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                           }
                           disabled={isCrawling}
                         >
-                          <option value="all">Không giới hạn</option>
-                          <option value="50">50 sản phẩm</option>
-                          <option value="100">100 sản phẩm</option>
-                          <option value="250">250 sản phẩm</option>
-                          <option value="500">500 sản phẩm</option>
-                          <option value="1000">1000 sản phẩm</option>
+                          <option value="all">{t('settings.limit.all')}</option>
+                          <option value="50">{t('settings.limit.n', { count: 50 })}</option>
+                          <option value="100">{t('settings.limit.n', { count: 100 })}</option>
+                          <option value="250">{t('settings.limit.n', { count: 250 })}</option>
+                          <option value="500">{t('settings.limit.n', { count: 500 })}</option>
+                          <option value="1000">{t('settings.limit.n', { count: 1000 })}</option>
                         </select>
                       </div>
 
                       <div className="space-y-1">
-                        <label className="text-[11px] font-medium text-zinc-400">Trạng thái Import</label>
+                        <label className="text-[11px] font-medium text-zinc-400">{t('settings.status.label')}</label>
                         <select
                           className="w-full h-8 rounded border border-border bg-zinc-950 px-2 text-xs text-zinc-200 focus:outline-none"
                           value={exportConfig.status}
@@ -1493,14 +1495,14 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                             setExportConfig({ ...exportConfig, status: e.target.value as 'active' | 'draft' | 'original' })
                           }
                         >
-                          <option value="active">Active (Bán ngay)</option>
-                          <option value="draft">Draft (Bản nháp)</option>
-                          <option value="original">Gốc</option>
+                          <option value="active">{t('settings.status.active')}</option>
+                          <option value="draft">{t('settings.status.draft')}</option>
+                          <option value="original">{t('settings.status.original')}</option>
                         </select>
                       </div>
 
                       <div className="space-y-1">
-                        <label className="text-[11px] font-medium text-zinc-400">Hệ số giá (Markup)</label>
+                        <label className="text-[11px] font-medium text-zinc-400">{t('settings.markup.label')}</label>
                         <Input
                           type="number"
                           step="0.05"
@@ -1510,21 +1512,21 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                           onChange={(e) =>
                             setExportConfig({ ...exportConfig, priceMultiplier: parseFloat(e.target.value) || 1.0 })
                           }
-                          placeholder="1.0"
+                          placeholder={t('settings.markup.placeholder')}
                         />
                       </div>
 
                       <div className="space-y-1">
-                        <label className="text-[11px] font-medium text-zinc-400">Độ trễ mỗi trang</label>
+                        <label className="text-[11px] font-medium text-zinc-400">{t('settings.delay.label')}</label>
                         <select
                           className="w-full h-8 rounded border border-border bg-zinc-950 px-2 text-xs text-zinc-200 focus:outline-none"
                           value={requestDelay}
                           onChange={(e) => setRequestDelay(parseInt(e.target.value, 10))}
                           disabled={isCrawling}
                         >
-                          <option value="200">200ms (Nhanh)</option>
-                          <option value="400">400ms (Khuyên dùng)</option>
-                          <option value="800">800ms (Chống chặn)</option>
+                          <option value="200">{t('settings.delay.fast')}</option>
+                          <option value="400">{t('settings.delay.standard')}</option>
+                          <option value="800">{t('settings.delay.slow')}</option>
                         </select>
                       </div>
                     </div>
@@ -1537,7 +1539,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                           className="h-3.5 w-3.5 rounded"
                         />
                         <span className="font-medium text-[11px]">
-                          Tự động thêm cột <strong className="text-sky-400">&quot;Collection&quot;</strong> vào file CSV
+                          {t('settings.include_collection_col')}
                         </span>
                       </label>
 
@@ -1548,11 +1550,11 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                           className="h-3.5 w-3.5 rounded"
                         />
                         <span className="font-medium text-[11px]">
-                          Thêm tên Collection vào <strong className="text-emerald-400">Tags</strong> (Khuyên dùng cho Shopify)
+                          {t('settings.add_collection_tags')}
                         </span>
                       </label>
                       <p className="text-[10px] text-zinc-500 pl-5.5 leading-tight">
-                        Shopify chỉ nhận 1 collection trên 1 dòng CSV. Gắn vào Tags giúp gán vào tất cả các Bộ sưu tập tự động (Automated Collection).
+                        {t('settings.tags_help')}
                       </p>
 
                       <label className="flex items-center gap-2 cursor-pointer text-zinc-400 hover:text-zinc-200">
@@ -1562,7 +1564,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                           disabled={isCrawling}
                           className="h-3.5 w-3.5 rounded"
                         />
-                        <span className="text-[11px]">Tải danh mục khi cào toàn store</span>
+                        <span className="text-[11px]">{t('settings.fetch_categories_also')}</span>
                       </label>
                     </div>
                   </div>
@@ -1583,8 +1585,8 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                         <Zap className="h-4 w-4" />
                         <span>
                           {bcProductUrls.length > 0
-                            ? `Cào ${typeof maxProductsLimit === 'number' ? Math.min(maxProductsLimit, bcProductUrls.length) : bcProductUrls.length} sản phẩm BigCommerce`
-                            : 'Bắt đầu cào sản phẩm BigCommerce'}
+                            ? t('button.start_bigcommerce_count', { count: typeof maxProductsLimit === 'number' ? Math.min(maxProductsLimit, bcProductUrls.length) : bcProductUrls.length })
+                            : t('button.start_bigcommerce')}
                         </span>
                         <ArrowRight className="h-4 w-4 ml-1 opacity-70" />
                       </Button>
@@ -1600,8 +1602,8 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                       <Play className="h-4 w-4 fill-current" />
                       <span>
                         {collectionMode === 'custom'
-                          ? `Bắt đầu cào ${selectedCollectionHandles.length} Collection`
-                          : 'Bắt đầu cào Toàn Bộ Store'}
+                          ? t('button.start_shopify_custom', { count: selectedCollectionHandles.length })
+                          : t('button.start_shopify_all')}
                       </span>
                       <ArrowRight className="h-4 w-4 ml-1 opacity-70" />
                     </Button>
@@ -1615,7 +1617,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                       className="w-full h-11 text-xs sm:text-sm font-semibold gap-2"
                     >
                       <Square className="h-4 w-4 fill-current" />
-                      <span>Dừng cào dữ liệu</span>
+                      <span>{t('button.stop_crawl')}</span>
                     </Button>
                   )}
 
@@ -1663,15 +1665,15 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                     <div className="flex items-center gap-2 text-emerald-400">
                       <Download className="h-4 w-4" />
                       <CardTitle className="text-sm font-semibold text-zinc-100">
-                        Xuất Dữ Liệu (Export Hub)
+                        {t('card3.title')}
                       </CardTitle>
                     </div>
                     <Badge variant="success" className="text-[10px] font-mono py-0 px-1.5">
-                      Đã gán Collection
+                      Shopify CSV
                     </Badge>
                   </div>
                   <CardDescription className="text-xs text-zinc-400 mt-1">
-                    File CSV chuẩn 100% Shopify, kèm tên bộ sưu tập tự động.
+                    {t('card3.desc')}
                   </CardDescription>
                 </CardHeader>
 
@@ -1684,9 +1686,9 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                   >
                     <span className="flex items-center gap-2">
                       <FileSpreadsheet className="h-4 w-4" />
-                      <span>Tải CSV Sản phẩm ({products.length})</span>
+                      <span>{t('export.products_csv')} ({products.length})</span>
                     </span>
-                    <span className="text-[10px] font-mono opacity-80">Chuẩn Shopify</span>
+                    <span className="text-[10px] font-mono opacity-80">100% Valid</span>
                   </Button>
 
                   <div className="grid grid-cols-2 gap-2">
@@ -1698,7 +1700,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                       className="h-9 text-xs border-border text-zinc-200 justify-start gap-1.5"
                     >
                       <FolderArchive className="h-3.5 w-3.5 text-amber-400" />
-                      <span>Trọn bộ ZIP</span>
+                      <span>ZIP Packages</span>
                     </Button>
 
                     <Button
@@ -1710,7 +1712,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                       className="h-9 text-xs border-border text-zinc-200 justify-start gap-1.5"
                     >
                       <Layers className="h-3.5 w-3.5 text-sky-400" />
-                      <span>CSV Collections</span>
+                      <span>{t('export.collections_csv')}</span>
                     </Button>
                   </div>
 
@@ -1721,7 +1723,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                     onClick={handleExportRawJson}
                     className="w-full h-7 text-[11px] text-zinc-500 hover:text-zinc-300"
                   >
-                    Xuất file JSON thô (Developer)
+                    JSON Raw (Developer)
                   </Button>
                 </CardContent>
               </Card>
@@ -1737,53 +1739,53 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
             <section className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <Card className="border-border bg-card p-4">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-zinc-400">Sản phẩm</span>
+                  <span className="text-xs font-medium text-zinc-400">{t('stats.products')}</span>
                   <Package className="h-4 w-4 text-zinc-500" />
                 </div>
                 <div className="mt-2 flex items-baseline gap-2">
                   <span className="text-2xl font-bold font-mono text-zinc-100">
-                    {products.length.toLocaleString('vi-VN')}
+                    {products.length.toLocaleString()}
                   </span>
-                  <span className="text-[11px] text-zinc-500">items</span>
+                  <span className="text-[11px] text-zinc-500">{t('stats.products_unit')}</span>
                 </div>
               </Card>
 
               <Card className="border-border bg-card p-4">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-zinc-400">Biến thể</span>
+                  <span className="text-xs font-medium text-zinc-400">{t('stats.variants')}</span>
                   <Layers className="h-4 w-4 text-zinc-500" />
                 </div>
                 <div className="mt-2 flex items-baseline gap-2">
                   <span className="text-2xl font-bold font-mono text-zinc-100">
-                    {totalVariants.toLocaleString('vi-VN')}
+                    {totalVariants.toLocaleString()}
                   </span>
-                  <span className="text-[11px] text-zinc-500">SKUs</span>
+                  <span className="text-[11px] text-zinc-500">{t('stats.variants_unit')}</span>
                 </div>
               </Card>
 
               <Card className="border-border bg-card p-4">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-zinc-400">Hình ảnh</span>
+                  <span className="text-xs font-medium text-zinc-400">{t('stats.images')}</span>
                   <ExternalLink className="h-4 w-4 text-zinc-500" />
                 </div>
                 <div className="mt-2 flex items-baseline gap-2">
                   <span className="text-2xl font-bold font-mono text-zinc-100">
-                    {totalImages.toLocaleString('vi-VN')}
+                    {totalImages.toLocaleString()}
                   </span>
-                  <span className="text-[11px] text-zinc-500">links HD</span>
+                  <span className="text-[11px] text-zinc-500">{t('stats.images_unit')}</span>
                 </div>
               </Card>
 
               <Card className="border-border bg-card p-4">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-zinc-400">Collections</span>
+                  <span className="text-xs font-medium text-zinc-400">{t('stats.collections')}</span>
                   <FolderArchive className="h-4 w-4 text-zinc-500" />
                 </div>
                 <div className="mt-2 flex items-baseline gap-2">
                   <span className="text-2xl font-bold font-mono text-zinc-100">
-                    {discoveredCollections.length.toLocaleString('vi-VN')}
+                    {discoveredCollections.length.toLocaleString()}
                   </span>
-                  <span className="text-[11px] text-zinc-500">danh mục</span>
+                  <span className="text-[11px] text-zinc-500">{t('stats.collections_unit')}</span>
                 </div>
               </Card>
             </section>
@@ -1793,23 +1795,23 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
               <TabsList className="w-full justify-start h-10 bg-card border border-border p-1 overflow-x-auto rounded-lg">
                 <TabsTrigger value="products" className="text-xs font-medium gap-1.5 data-[state=active]:bg-zinc-800 data-[state=active]:text-zinc-100">
                   <Package className="h-3.5 w-3.5" />
-                  <span>Sản phẩm ({products.length})</span>
+                  <span>{t('tab.products', { count: products.length })}</span>
                 </TabsTrigger>
                 <TabsTrigger value="collections" className="text-xs font-medium gap-1.5 data-[state=active]:bg-zinc-800 data-[state=active]:text-zinc-100">
                   <Layers className="h-3.5 w-3.5" />
-                  <span>Collections ({discoveredCollections.length || collections.length})</span>
+                  <span>{t('tab.collections', { count: discoveredCollections.length || collections.length })}</span>
                 </TabsTrigger>
                 <TabsTrigger value="logs" className="text-xs font-medium gap-1.5 data-[state=active]:bg-zinc-800 data-[state=active]:text-zinc-100">
                   <FileText className="h-3.5 w-3.5" />
-                  <span>Nhật ký ({logs.length})</span>
+                  <span>{t('tab.logs', { count: logs.length })}</span>
                 </TabsTrigger>
                 <TabsTrigger value="guide" className="text-xs font-medium gap-1.5 data-[state=active]:bg-zinc-800 data-[state=active]:text-zinc-100">
                   <HelpCircle className="h-3.5 w-3.5 text-emerald-400" />
-                  <span>HD Import Shopify</span>
+                  <span>{t('tab.guide_shopify')}</span>
                 </TabsTrigger>
                 <TabsTrigger value="deploy" className="text-xs font-medium gap-1.5 data-[state=active]:bg-zinc-800 data-[state=active]:text-zinc-100">
                   <Rocket className="h-3.5 w-3.5 text-zinc-400" />
-                  <span>HD Deploy Vercel</span>
+                  <span>{t('tab.guide_vercel')}</span>
                 </TabsTrigger>
               </TabsList>
 
@@ -1818,9 +1820,9 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                 {products.length === 0 ? (
                   <Card className="border border-border/70 p-12 text-center bg-card/60 rounded-xl">
                     <Package className="h-10 w-10 text-zinc-600 mx-auto mb-3" />
-                    <h3 className="text-sm font-semibold text-zinc-200">Chưa có sản phẩm nào được tải</h3>
+                    <h3 className="text-sm font-semibold text-zinc-200">{t('table.empty_title')}</h3>
                     <p className="text-xs text-zinc-500 mt-1 max-w-sm mx-auto">
-                      Nhập link store bên cột điều khiển bên trái, sau đó nhấn &quot;Bắt đầu cào&quot; để tải toàn bộ sản phẩm và bộ sưu tập.
+                      {t('table.empty_desc')}
                     </p>
                   </Card>
                 ) : (
@@ -1831,7 +1833,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                         <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-500" />
                         <Input
                           type="text"
-                          placeholder="Lọc tên, handle, collection..."
+                          placeholder={t('table.search_placeholder')}
                           value={searchQuery}
                           onChange={(e) => setSearchQuery(e.target.value)}
                           className="pl-8 h-8 text-xs bg-zinc-900 border-border"
@@ -1839,13 +1841,13 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                       </div>
 
                       <div className="flex items-center gap-2 self-end sm:self-auto text-xs">
-                        <span className="text-zinc-400 text-[11px]">Vendor:</span>
+                        <span className="text-zinc-400 text-[11px]">{t('table.vendor_label')}</span>
                         <select
                           className="h-8 rounded border border-border bg-zinc-900 px-2 text-xs text-zinc-200 focus:outline-none"
                           value={selectedVendor}
                           onChange={(e) => setSelectedVendor(e.target.value)}
                         >
-                          <option value="all">Tất cả ({products.length})</option>
+                          <option value="all">{t('table.vendor_all', { count: products.length })}</option>
                           {vendorList.map((v) => (
                             <option key={v} value={v}>
                               {v}
@@ -1860,13 +1862,13 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                       <Table>
                         <TableHeader className="bg-zinc-900/90 sticky top-0 z-10 backdrop-blur-md">
                           <TableRow className="border-b border-border">
-                            <TableHead className="w-[50px] text-xs font-semibold text-zinc-400">Ảnh</TableHead>
-                            <TableHead className="text-xs font-semibold text-zinc-400">Tên sản phẩm</TableHead>
-                            <TableHead className="text-xs font-semibold text-zinc-400">Collection</TableHead>
-                            <TableHead className="text-xs font-semibold text-zinc-400">Vendor</TableHead>
-                            <TableHead className="text-xs font-semibold text-zinc-400">Biến thể</TableHead>
-                            <TableHead className="text-xs font-semibold text-zinc-400">Giá bán</TableHead>
-                            <TableHead className="text-xs font-semibold text-zinc-400">Tags</TableHead>
+                            <TableHead className="w-[50px] text-xs font-semibold text-zinc-400">{t('table.col_image')}</TableHead>
+                            <TableHead className="text-xs font-semibold text-zinc-400">{t('table.col_title')}</TableHead>
+                            <TableHead className="text-xs font-semibold text-zinc-400">{t('table.col_collection')}</TableHead>
+                            <TableHead className="text-xs font-semibold text-zinc-400">{t('table.col_vendor')}</TableHead>
+                            <TableHead className="text-xs font-semibold text-zinc-400">{t('table.col_variants')}</TableHead>
+                            <TableHead className="text-xs font-semibold text-zinc-400">{t('table.col_price')}</TableHead>
+                            <TableHead className="text-xs font-semibold text-zinc-400">{t('table.col_tags')}</TableHead>
                           </TableRow>
                         </TableHeader>
                         <TableBody>
@@ -1928,7 +1930,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
 
                     {filteredProducts.length > 150 && (
                       <div className="p-2 text-center text-xs text-zinc-500 border-t border-border">
-                        Đang hiển thị 150 sản phẩm xem trước. Tải file CSV để xem toàn bộ {filteredProducts.length} sản phẩm.
+                        {t('table.preview_limit', { count: filteredProducts.length })}
                       </div>
                     )}
                   </Card>
@@ -1940,9 +1942,9 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                 {discoveredCollections.length === 0 && collections.length === 0 ? (
                   <Card className="border border-border/70 p-12 text-center bg-card/60 rounded-xl space-y-3">
                     <Layers className="h-10 w-10 text-zinc-600 mx-auto" />
-                    <h3 className="text-sm font-semibold text-zinc-200">Chưa có danh mục nào</h3>
+                    <h3 className="text-sm font-semibold text-zinc-200">{t('collections_tab.empty_title')}</h3>
                     <p className="text-xs text-zinc-500 max-w-sm mx-auto">
-                      Bấm nút &quot;Quét danh sách Bộ sưu tập&quot; ở cột điều khiển bên trái để tải toàn bộ danh mục của store.
+                      {t('collections_tab.empty_desc')}
                     </p>
                   </Card>
                 ) : (
@@ -1951,12 +1953,12 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                       <Table>
                         <TableHeader className="bg-zinc-900/90 sticky top-0 z-10 backdrop-blur-md">
                           <TableRow className="border-b border-border">
-                            <TableHead className="w-[50px] text-xs font-semibold text-zinc-400">Ảnh</TableHead>
-                            <TableHead className="text-xs font-semibold text-zinc-400">Tên Bộ sưu tập</TableHead>
-                            <TableHead className="text-xs font-semibold text-zinc-400">Handle URL</TableHead>
-                            <TableHead className="text-xs font-semibold text-zinc-400">Số sản phẩm</TableHead>
-                            <TableHead className="text-xs font-semibold text-zinc-400">Sắp xếp</TableHead>
-                            <TableHead className="text-xs font-semibold text-zinc-400">Thao tác</TableHead>
+                            <TableHead className="w-[50px] text-xs font-semibold text-zinc-400">{t('collections_tab.col_image')}</TableHead>
+                            <TableHead className="text-xs font-semibold text-zinc-400">{t('collections_tab.col_title')}</TableHead>
+                            <TableHead className="text-xs font-semibold text-zinc-400">{t('collections_tab.col_handle')}</TableHead>
+                            <TableHead className="text-xs font-semibold text-zinc-400">{t('collections_tab.col_products')}</TableHead>
+                            <TableHead className="text-xs font-semibold text-zinc-400">{t('collections_tab.col_sort')}</TableHead>
+                            <TableHead className="text-xs font-semibold text-zinc-400">{t('collections_tab.col_action')}</TableHead>
                           </TableRow>
                         </TableHeader>
                         <TableBody>
@@ -1994,7 +1996,9 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                                 <TableCell className="font-mono text-xs text-zinc-300">
                                   <div>{col.products_count ?? '-'}</div>
                                   {scrapedCount > 0 && (
-                                    <div className="text-[10px] text-emerald-400 font-medium">({scrapedCount} đã tải)</div>
+                                    <div className="text-[10px] text-emerald-400 font-medium">
+                                      {t('collections_tab.crawled', { count: scrapedCount })}
+                                    </div>
                                   )}
                                 </TableCell>
                                 <TableCell className="text-xs text-zinc-500">
@@ -2009,7 +2013,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                                       onClick={() => handleToggleCollection(col.handle)}
                                       className="h-7 text-xs rounded px-2.5"
                                     >
-                                      {isSelected ? '✓ Đã chọn' : '+ Thêm'}
+                                      {isSelected ? t('collections_tab.selected') : t('collections_tab.add')}
                                     </Button>
                                     {scrapedCount > 0 && (
                                       <Button
@@ -2018,7 +2022,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                                         variant="outline"
                                         onClick={() => handleExportSingleCollection(col)}
                                         className="h-7 text-[11px] rounded px-2 border-emerald-700/60 text-emerald-300 hover:bg-emerald-950/50 hover:text-emerald-200"
-                                        title={`Tải file CSV riêng cho Collection "${colTitle}" (${scrapedCount} sản phẩm)`}
+                                        title={t('collections_tab.export_tooltip', { title: colTitle, count: scrapedCount })}
                                       >
                                         <Download className="h-3 w-3 mr-1" /> CSV ({scrapedCount})
                                       </Button>
@@ -2039,7 +2043,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
               <TabsContent value="logs">
                 <Card className="border-border bg-zinc-950 p-4 font-mono text-xs text-zinc-300 max-h-[500px] overflow-y-auto space-y-1 rounded-xl">
                   {logs.length === 0 ? (
-                    <span className="text-zinc-600">Chưa có hoạt động nào được ghi lại...</span>
+                    <span className="text-zinc-600">{t('logs.empty')}</span>
                   ) : (
                     logs.map((log, idx) => (
                       <div key={idx} className="flex gap-2 leading-relaxed">
@@ -2055,7 +2059,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                 <Card className="border-border bg-card p-6 space-y-6 rounded-xl">
                   <div className="flex items-center gap-2.5 text-zinc-100 font-semibold text-base">
                     <HelpCircle className="h-5 w-5 text-emerald-400" />
-                    <span>Quy trình Import CSV vào Shopify & Tự động gán Collection</span>
+                    <span>{t('guide.title')}</span>
                   </div>
 
                   <div className="space-y-4 text-xs leading-relaxed">
@@ -2064,9 +2068,9 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                         1
                       </div>
                       <div>
-                        <h4 className="font-semibold text-zinc-200">File CSV đã được tích hợp sẵn cột Collection</h4>
+                        <h4 className="font-semibold text-zinc-200">{t('guide.step1_title')}</h4>
                         <p className="text-zinc-400 mt-0.5">
-                          File CSV tải từ Studio đã chứa cột <strong>Collection</strong> tương ứng cho từng sản phẩm. Bạn cũng có thể bật tùy chọn <em>&quot;Thêm tên Collection vào Tags&quot;</em> để hỗ trợ thêm các Smart Collection tự động gom nhóm.
+                          {t('guide.step1_desc')}
                         </p>
                       </div>
                     </div>
@@ -2076,9 +2080,9 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                         2
                       </div>
                       <div>
-                        <h4 className="font-semibold text-zinc-200">Đăng nhập Shopify Admin</h4>
+                        <h4 className="font-semibold text-zinc-200">{t('guide.step2_title')}</h4>
                         <p className="text-zinc-400 mt-0.5">
-                          Truy cập trang quản trị store: <code className="bg-zinc-900 border border-zinc-800 px-1.5 py-0.5 rounded text-zinc-300 font-mono text-[11px]">https://admin.shopify.com/store/ten-store-cua-ban</code>
+                          {t('guide.step2_desc')}
                         </p>
                       </div>
                     </div>
@@ -2088,9 +2092,9 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                         3
                       </div>
                       <div>
-                        <h4 className="font-semibold text-zinc-200">Vào Products & Bấm Import</h4>
+                        <h4 className="font-semibold text-zinc-200">{t('guide.step3_title')}</h4>
                         <p className="text-zinc-400 mt-0.5">
-                          Menu trái chọn <strong>Products</strong> &rarr; Nhìn góc trên bên phải, nhấn nút <strong>Import</strong>.
+                          {t('guide.step3_desc')}
                         </p>
                       </div>
                     </div>
@@ -2100,9 +2104,9 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                         4
                       </div>
                       <div>
-                        <h4 className="font-semibold text-zinc-200">Upload file CSV & Hoàn tất</h4>
+                        <h4 className="font-semibold text-zinc-200">{t('guide.step4_title')}</h4>
                         <p className="text-zinc-400 mt-0.5">
-                          Chọn file CSV đã tải về &rarr; Nhấn <strong>Upload and preview</strong> &rarr; Kiểm tra thông tin mẫu &rarr; Nhấn <strong>Import products</strong>. CDN Shopify sẽ tự động lưu trữ ảnh gốc.
+                          {t('guide.step4_desc')}
                         </p>
                       </div>
                     </div>
@@ -2115,7 +2119,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                 <Card className="border-border bg-card p-6 space-y-6 rounded-xl">
                   <div className="flex items-center gap-2.5 text-zinc-100 font-semibold text-base">
                     <Rocket className="h-5 w-5 text-zinc-300" />
-                    <span>Hướng dẫn Deploy ứng dụng lên Vercel</span>
+                    <span>{t('deploy.title')}</span>
                   </div>
 
                   <div className="space-y-4 text-xs">
@@ -2124,7 +2128,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                         1
                       </div>
                       <div className="flex-1 space-y-2">
-                        <h4 className="font-semibold text-zinc-200">Đẩy mã nguồn lên GitHub</h4>
+                        <h4 className="font-semibold text-zinc-200">{t('deploy.step1_title')}</h4>
                         <div className="relative">
                           <pre className="p-3 rounded-lg bg-zinc-950 font-mono text-[11px] text-zinc-300 border border-zinc-800 overflow-x-auto">
 {`git add .
@@ -2146,7 +2150,7 @@ git push -u origin main`}
                             className="absolute top-2 right-2 h-6 px-2 text-[11px] gap-1"
                           >
                             {copiedText === 'git' ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-                            <span>{copiedText === 'git' ? 'Đã copy' : 'Copy'}</span>
+                            <span>{copiedText === 'git' ? t('deploy.copied') : t('deploy.copy')}</span>
                           </Button>
                         </div>
                       </div>
@@ -2157,11 +2161,11 @@ git push -u origin main`}
                         2
                       </div>
                       <div>
-                        <h4 className="font-semibold text-zinc-200">Import vào Vercel</h4>
+                        <h4 className="font-semibold text-zinc-200">{t('deploy.step2_title')}</h4>
                         <p className="text-zinc-400 mt-0.5 leading-relaxed">
-                          1. Đăng nhập <a href="https://vercel.com" target="_blank" rel="noreferrer" className="text-zinc-200 underline">vercel.com</a>.<br />
-                          2. Nhấn <strong>&quot;Add New...&quot;</strong> &rarr; <strong>&quot;Project&quot;</strong> &rarr; chọn repo <strong>craw-shopify</strong>.<br />
-                          3. Nhấn <strong>&quot;Deploy&quot;</strong> (Không cần cấu hình biến môi trường nào, proxy API đã sẵn sàng).
+                          {t('deploy.step2_desc1')}<br />
+                          {t('deploy.step2_desc2')}<br />
+                          {t('deploy.step2_desc3')}
                         </p>
                       </div>
                     </div>
@@ -2178,17 +2182,25 @@ git push -u origin main`}
       <footer className="border-t border-border/80 bg-card/40 mt-12 py-6">
         <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-zinc-500">
           <div>
-            Shopify Data Studio &copy; {new Date().getFullYear()} &mdash; Chuẩn hóa cấu trúc CSV nhập khẩu theo đặc tả Shopify RFC-4180.
+            {t('footer.legal', { year: new Date().getFullYear() })}
           </div>
           <div className="flex items-center gap-4 text-[11px]">
-            <span>Proxy API Active</span>
+            <span>{t('footer.proxy_active')}</span>
             <span>&bull;</span>
-            <span>Auto Multi-Collection</span>
+            <span>{t('footer.auto_multi')}</span>
             <span>&bull;</span>
-            <span>ZIP Packaging Ready</span>
+            <span>{t('footer.zip_ready')}</span>
           </div>
         </div>
       </footer>
     </div>
+  );
+}
+
+export default function HomePage() {
+  return (
+    <LanguageProvider>
+      <ScraperApp />
+    </LanguageProvider>
   );
 }
