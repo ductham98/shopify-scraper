@@ -31,6 +31,10 @@ import {
   Filter,
   CheckCheck,
   Zap,
+  Trash2,
+  Link2,
+  Coins,
+  ArrowRightLeft,
 } from 'lucide-react';
 import JSZip from 'jszip';
 import {
@@ -40,6 +44,7 @@ import {
 } from '../types/shopify';
 import {
   parseShopifyUrl,
+  parseProductUrl,
   buildProductsEndpoint,
   buildCollectionsEndpoint,
 } from '../lib/shopify-url';
@@ -50,6 +55,14 @@ import {
   generateCollectionProductMappingCsv,
 } from '../lib/csv-exporter';
 import { guessPlatformFromUrl, type Platform } from '../lib/platform-detector';
+import {
+  TARGET_MARKETS,
+  SOURCE_CURRENCIES,
+  getHighestExchangeRate,
+  fetchHighestExchangeRate,
+  detectCurrencyFromUrl,
+  formatCurrencyPrice,
+} from '../lib/currency';
 
 import { Button } from '../components/ui/button';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '../components/ui/card';
@@ -72,9 +85,17 @@ function ScraperApp() {
   const { t } = useTranslation();
 
   // Input & Configuration state
+  const [inputMode, setInputMode] = useState<'store' | 'urls'>('store');
   const [urlInput, setUrlInput] = useState('');
+  const [productUrlsText, setProductUrlsText] = useState('');
   const [collectionHandle, setCollectionHandle] = useState<string>('');
   const [isAdvancedOpen, setIsAdvancedOpen] = useState(false);
+
+  // Target Market & Currency Conversion state
+  const [targetMarket, setTargetMarket] = useState<string>('US');
+  const [sourceCurrency, setSourceCurrency] = useState<string>('AUTO');
+  const [manualExchangeRate, setManualExchangeRate] = useState<number | null>(null);
+  const [isRateLoading, setIsRateLoading] = useState(false);
 
   // Platform detection
   const [detectedPlatform, setDetectedPlatform] = useState<Platform>('unknown');
@@ -130,6 +151,68 @@ function ScraperApp() {
   const parsedUrl = useMemo(() => {
     return parseShopifyUrl(urlInput);
   }, [urlInput]);
+
+  // Parse batch product URLs
+  const parsedUrlsData = useMemo(() => {
+    const rawLines = productUrlsText
+      .split(/[\r\n]+/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+
+    const valid: ReturnType<typeof parseProductUrl>[] = [];
+    const invalid: string[] = [];
+
+    for (const line of rawLines) {
+      const parsed = parseProductUrl(line);
+      if (parsed.isValid) {
+        valid.push(parsed);
+      } else {
+        invalid.push(line);
+      }
+    }
+
+    return {
+      totalCount: rawLines.length,
+      valid,
+      invalid,
+    };
+  }, [productUrlsText]);
+
+  // Determine effective source currency
+  const effectiveSourceCurrency = useMemo(() => {
+    if (sourceCurrency !== 'AUTO') return sourceCurrency;
+    if (inputMode === 'store' && urlInput.trim()) {
+      return detectCurrencyFromUrl(urlInput);
+    }
+    if (inputMode === 'urls' && parsedUrlsData.valid.length > 0) {
+      return detectCurrencyFromUrl(parsedUrlsData.valid[0].normalizedUrl);
+    }
+    return 'USD';
+  }, [sourceCurrency, inputMode, urlInput, parsedUrlsData]);
+
+  // Determine target currency from targetMarket
+  const effectiveTargetCurrency = useMemo(() => {
+    const market = TARGET_MARKETS.find((m) => m.code === targetMarket);
+    return market ? market.currency : 'USD';
+  }, [targetMarket]);
+
+  // Benchmark highest exchange rate
+  const benchmarkHighestRate = useMemo(() => {
+    return getHighestExchangeRate(effectiveSourceCurrency, effectiveTargetCurrency);
+  }, [effectiveSourceCurrency, effectiveTargetCurrency]);
+
+  const activeExchangeRate = manualExchangeRate !== null ? manualExchangeRate : benchmarkHighestRate;
+
+  // Sync exchange rate & market into exportConfig
+  useEffect(() => {
+    setExportConfig((prev) => ({
+      ...prev,
+      targetMarket,
+      targetCurrency: effectiveTargetCurrency,
+      sourceCurrency: effectiveSourceCurrency,
+      exchangeRate: activeExchangeRate,
+    }));
+  }, [targetMarket, effectiveTargetCurrency, effectiveSourceCurrency, activeExchangeRate]);
 
   // Detect platform by probing actual endpoints (debounced 600ms)
   useEffect(() => {
@@ -869,6 +952,188 @@ function ScraperApp() {
     addLog('Đang hủy các tiến trình tiếp theo...');
   };
 
+  const handlePasteClipboard = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text) {
+        setProductUrlsText((prev) => (prev ? `${prev}\n${text.trim()}` : text.trim()));
+      }
+    } catch {
+      alert('Không thể đọc Clipboard. Vui lòng dán thủ công bằng Ctrl+V hoặc Cmd+V.');
+    }
+  };
+
+  const handleLoadSampleUrls = () => {
+    const samples = [
+      'https://allbirds.co.uk/products/mens-tree-runners',
+      'https://allbirds.co.uk/products/womens-wool-runners',
+      'https://allbirds.com/products/mens-tree-dasher-2',
+      'https://www.thejollychristmasshop.com/department-56-national-lampoon-s-christmas-vacation-village-clark-don-t-provoke-them-figure-6013594/',
+    ].join('\n');
+    setProductUrlsText(samples);
+    setSourceCurrency('GBP');
+    setTargetMarket('US');
+    setManualExchangeRate(null);
+  };
+
+  // ─── Batch Product URLs Crawl ──────────────────────────────────────────────
+  const handleStartUrlsCrawl = async () => {
+    if (parsedUrlsData.valid.length === 0) {
+      alert(t('button.start_urls_empty'));
+      return;
+    }
+
+    setIsCrawling(true);
+    isStopRequested.current = false;
+    setProducts([]);
+    setLogs([]);
+    setCurrentPage(0);
+    setCurrentCollectionProgress('');
+    setActiveTab('products');
+
+    const totalToCrawl = typeof maxProductsLimit === 'number'
+      ? Math.min(maxProductsLimit, parsedUrlsData.valid.length)
+      : parsedUrlsData.valid.length;
+
+    addLog(`Bắt đầu cào ${totalToCrawl} sản phẩm từ danh sách link...`);
+    if (effectiveTargetCurrency !== 'ORIGINAL' && activeExchangeRate !== 1.0) {
+      addLog(`[Quy đổi tiền tệ] ${effectiveSourceCurrency} → ${effectiveTargetCurrency} | Tỷ giá cao nhất: ${activeExchangeRate} (Markup: ${exportConfig.priceMultiplier}x)`);
+    }
+
+    const loadedProductsMap = new Map<string, ShopifyProduct>();
+    let errorCount = 0;
+
+    for (let i = 0; i < totalToCrawl; i++) {
+      if (isStopRequested.current) break;
+
+      const item = parsedUrlsData.valid[i];
+      const currentIdx = i + 1;
+      setCurrentPage(currentIdx);
+      setProgressStatus(`Đang tải sản phẩm ${currentIdx}/${totalToCrawl}...`);
+      setCurrentCollectionProgress(`${currentIdx}/${totalToCrawl}`);
+
+      try {
+        let product: ShopifyProduct | null = null;
+        let detectedCurrency = effectiveSourceCurrency;
+
+        // 1. Try Shopify public JSON endpoint if it looks like Shopify (/products/<handle>)
+        if (item.isShopifyPattern && item.handle) {
+          const shopifyJsonUrl = `${item.baseUrl}/products/${item.handle}.json`;
+          try {
+            const res = await fetch(`/api/shopify/proxy?url=${encodeURIComponent(shopifyJsonUrl)}`);
+            const data = await res.json();
+            if (res.ok && data.product) {
+              product = data.product as ShopifyProduct;
+              const urlCurrency = detectCurrencyFromUrl(item.normalizedUrl);
+              if (urlCurrency) detectedCurrency = urlCurrency;
+            }
+          } catch {
+            // Fallback to HTML/JSON-LD proxy
+          }
+        }
+
+        // 2. Fallback to BigCommerce / HTML JSON-LD proxy
+        if (!product) {
+          try {
+            const bcRes = await fetch(`/api/bigcommerce/proxy?url=${encodeURIComponent(item.normalizedUrl)}`);
+            const bcData = await bcRes.json();
+            if (bcRes.ok && bcData.product) {
+              product = bcData.product as ShopifyProduct;
+              if (bcData.product._currency) {
+                detectedCurrency = bcData.product._currency;
+              }
+            } else if (bcRes.status === 429 || bcData.rateLimited) {
+              addLog(`[Link ${currentIdx}] Bị Rate Limit (429). Đang chờ 3.5 giây...`);
+              await sleep(3500);
+              i--; // Retry this URL
+              continue;
+            }
+          } catch {
+            // Ignore error
+          }
+        }
+
+        if (!product) {
+          addLog(`✗ [${currentIdx}/${totalToCrawl}] Không thể tải dữ liệu từ: ${item.normalizedUrl}`);
+          errorCount++;
+          continue;
+        }
+
+        // Attach collection if present in URL
+        if (item.collectionHandle) {
+          const formattedCol = item.collectionHandle
+            .split(/[-_]+/)
+            .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+            .join(' ');
+          if (!product.collections) {
+            product.collections = [formattedCol];
+          } else if (!product.collections.includes(formattedCol)) {
+            product.collections.push(formattedCol);
+          }
+        }
+
+        // Save original and converted pricing metadata
+        const rawOrigPrice = product.variants?.[0]?.price || '0';
+        product._sourceCurrency = detectedCurrency;
+        product._targetCurrency = effectiveTargetCurrency;
+        product._originalPrice = rawOrigPrice;
+
+        const key = String(product.id || product.handle || `prod-${currentIdx}`);
+        loadedProductsMap.set(key, product);
+
+        // Real-time update into UI table
+        setProducts(Array.from(loadedProductsMap.values()));
+
+        // Dynamically add collections to state if any
+        if (product.collections && product.collections.length > 0) {
+          setDiscoveredCollections((prev) => {
+            const existingTitles = new Set(prev.map((c) => c.title.toLowerCase()));
+            const newCols: ShopifyCollection[] = [];
+            for (const cTitle of product.collections!) {
+              if (!existingTitles.has(cTitle.toLowerCase())) {
+                existingTitles.add(cTitle.toLowerCase());
+                newCols.push({
+                  id: prev.length + newCols.length + 1,
+                  handle: cTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
+                  title: cTitle,
+                  published_at: new Date().toISOString(),
+                });
+              }
+            }
+            return newCols.length > 0 ? [...prev, ...newCols] : prev;
+          });
+        }
+
+        const priceDisplay = formatCurrencyPrice(
+          rawOrigPrice,
+          effectiveTargetCurrency,
+          activeExchangeRate,
+          exportConfig.priceMultiplier
+        );
+        addLog(`✓ [${currentIdx}/${totalToCrawl}] "${product.title.slice(0, 32)}..." — ${priceDisplay} (${product.variants?.length || 1} biến thể, ${product.images?.length || 0} ảnh)`);
+
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        addLog(`✗ [${currentIdx}/${totalToCrawl}] Lỗi: ${msg}`);
+        errorCount++;
+      }
+
+      if (requestDelay > 0 && !isStopRequested.current) {
+        await sleep(requestDelay);
+      }
+    }
+
+    const finalList = Array.from(loadedProductsMap.values());
+    if (isStopRequested.current) {
+      addLog(`Đã dừng cào. Đã lấy được: ${finalList.length} sản phẩm.`);
+      setProgressStatus('Đã dừng.');
+    } else {
+      addLog(`✓ Hoàn tất! Cào thành công ${finalList.length} sản phẩm (${errorCount} lỗi).`);
+      setProgressStatus(`Hoàn thành! ${finalList.length} sản phẩm.`);
+    }
+    setIsCrawling(false);
+  };
+
   const downloadBlob = (blob: Blob, filename: string) => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -1156,284 +1421,401 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
               </CardHeader>
 
               <CardContent className="p-5 space-y-4">
-                {/* Input & Scan Button */}
-                <div className="space-y-2">
-                  <div className="relative">
-                    <Globe className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-500 pointer-events-none" />
-                    <Input
-                      id="url-input"
-                      type="text"
-                      placeholder={t('input.url.placeholder')}
-                      className="pl-9 h-10 text-xs sm:text-sm bg-zinc-900/80 border-border text-zinc-100 placeholder:text-zinc-500 font-mono focus-visible:ring-zinc-400"
-                      value={urlInput}
-                      onChange={(e) => handleUrlChange(e.target.value)}
-                      disabled={isCrawling}
-                    />
-                  </div>
-
-                  {/* Platform Badge */}
-                  {parsedUrl.isValid && (
-                    <>
-                      {isDetectingPlatform && (
-                        <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border bg-zinc-900/80 border-zinc-700/60 text-zinc-400">
-                          <RotateCcw className="h-3.5 w-3.5 animate-spin" />
-                          <span>{t('platform.detecting')}</span>
-                        </div>
-                      )}
-                      {!isDetectingPlatform && detectedPlatform !== 'unknown' && (
-                        <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border ${
-                          detectedPlatform === 'shopify'
-                            ? 'bg-emerald-950/60 border-emerald-800/60 text-emerald-300'
-                            : 'bg-indigo-950/60 border-indigo-800/60 text-indigo-300'
-                        }`}>
-                          {detectedPlatform === 'shopify' ? (
-                            <><ShieldCheck className="h-3.5 w-3.5" /><span>{t('platform.shopify')}</span></>
-                          ) : (
-                            <><Zap className="h-3.5 w-3.5" /><span>{t('platform.bigcommerce')}</span></>
-                          )}
-                        </div>
-                      )}
-                    </>
-                  )}
-
-                  {/* Shopify: Scan Collections — show for shopify or unknown */}
-                  {!isDetectingPlatform && (detectedPlatform === 'shopify' || detectedPlatform === 'unknown') && (
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      onClick={handleScanCollections}
-                      disabled={!parsedUrl.isValid || isScanningCollections || isCrawling}
-                      className="w-full h-9 gap-2 text-xs font-medium border border-border bg-zinc-800/80 hover:bg-zinc-800 text-zinc-200"
-                    >
-                      {isScanningCollections ? (
-                        <>
-                          <RotateCcw className="h-3.5 w-3.5 animate-spin text-zinc-300" />
-                          <span>{t('button.scanning_collections')}</span>
-                        </>
-                      ) : (
-                        <>
-                          <Layers className="h-3.5 w-3.5 text-zinc-400" />
-                          <span>{t('button.scan_collections')}</span>
-                        </>
-                      )}
-                    </Button>
-                  )}
-
-                  {/* BigCommerce: Scan Sitemap — show for bigcommerce or unknown */}
-                  {!isDetectingPlatform && (detectedPlatform === 'bigcommerce' || detectedPlatform === 'unknown') && (
-                    <div className="space-y-1.5">
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        onClick={handleScanBigCommerceSitemap}
-                        disabled={!parsedUrl.isValid || isScanningBcSitemap || isCrawling}
-                        className="w-full h-9 gap-2 text-xs font-medium border border-indigo-700/60 bg-indigo-900/40 hover:bg-indigo-900/60 text-indigo-200"
-                      >
-                        {isScanningBcSitemap ? (
-                          <>
-                            <RotateCcw className="h-3.5 w-3.5 animate-spin text-indigo-300" />
-                            <span>{t('button.scanning_sitemap')}</span>
-                          </>
-                        ) : (
-                          <>
-                            <Database className="h-3.5 w-3.5 text-indigo-400" />
-                            <span>{t('button.scan_sitemap')}</span>
-                          </>
-                        )}
-                      </Button>
-                      {bcProductUrls.length > 0 && (
-                        <div className="flex gap-2 text-[10px] text-zinc-400">
-                          <span className="px-1.5 py-0.5 rounded bg-indigo-950 border border-indigo-800/60 text-indigo-300">
-                            {t('badge.products_count', { count: bcProductUrls.length })}
-                          </span>
-                          <span className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800">
-                            {t('badge.categories_count', { count: bcCategoryUrls.length })}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                {/* Quick Presets */}
-                <div className="pt-1 flex items-center gap-1.5 flex-wrap text-xs">
-                  <span className="text-[11px] text-zinc-500">{t('presets.shopify')}</span>
+                {/* Input Mode Selector */}
+                <div className="grid grid-cols-2 gap-1.5 bg-zinc-950 p-1 rounded-md border border-zinc-800">
                   <button
                     type="button"
-                    className="px-2 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 border border-zinc-800 text-[11px] transition-colors"
-                    onClick={() => handleUrlChange('https://allbirds.com')}
+                    className={`py-1.5 px-2.5 text-xs font-medium rounded transition-colors flex items-center justify-center gap-1.5 ${
+                      inputMode === 'store'
+                        ? 'bg-zinc-200 text-zinc-950 font-semibold shadow-sm'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                    onClick={() => setInputMode('store')}
                     disabled={isCrawling}
                   >
-                    Allbirds
+                    <Store className="h-3.5 w-3.5" />
+                    <span>{t('mode.store')}</span>
                   </button>
                   <button
                     type="button"
-                    className="px-2 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 border border-zinc-800 text-[11px] transition-colors"
-                    onClick={() => handleUrlChange('https://gymshark.com')}
+                    className={`py-1.5 px-2.5 text-xs font-medium rounded transition-colors flex items-center justify-center gap-1.5 ${
+                      inputMode === 'urls'
+                        ? 'bg-zinc-200 text-zinc-950 font-semibold shadow-sm'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                    onClick={() => setInputMode('urls')}
                     disabled={isCrawling}
                   >
-                    Gymshark
-                  </button>
-                </div>
-                <div className="flex items-center gap-1.5 flex-wrap text-xs">
-                  <span className="text-[11px] text-zinc-500">{t('presets.bigcommerce')}</span>
-                  <button
-                    type="button"
-                    className="px-2 py-0.5 rounded bg-indigo-900/60 hover:bg-indigo-800/60 text-indigo-300 hover:text-indigo-100 border border-indigo-700/60 text-[11px] transition-colors"
-                    onClick={() => handleUrlChange('https://www.thejollychristmasshop.com')}
-                    disabled={isCrawling}
-                  >
-                    Jolly Christmas
+                    <Link2 className="h-3.5 w-3.5" />
+                    <span>{t('mode.urls')}</span>
                   </button>
                 </div>
 
-                {/* Target Scope Toggle */}
-                {parsedUrl.isValid && (
-                  <div className="p-3 rounded-lg bg-zinc-900/90 border border-border space-y-2.5">
+                {inputMode === 'urls' ? (
+                  /* Batch URLs Mode */
+                  <div className="space-y-3">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="text-zinc-400 font-medium">{t('scope.label')}</span>
-                      <span className="text-zinc-200 font-mono text-[11px]">
-                        {collectionMode === 'all'
-                          ? t('scope.all_desc')
-                          : t('scope.custom_desc', { selected: selectedCollectionHandles.length, total: discoveredCollections.length })}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-1.5 bg-zinc-950 p-1 rounded-md border border-zinc-800">
-                      <button
-                        type="button"
-                        className={`py-1.5 text-xs font-medium rounded transition-colors ${
-                          collectionMode === 'all'
-                            ? 'bg-zinc-200 text-zinc-950 font-semibold shadow-sm'
-                            : 'text-zinc-400 hover:text-zinc-200'
-                        }`}
-                        onClick={() => setCollectionMode('all')}
-                        disabled={isCrawling}
-                      >
-                        {t('scope.all_label')}
-                      </button>
-                      <button
-                        type="button"
-                        className={`py-1.5 text-xs font-medium rounded transition-colors ${
-                          collectionMode === 'custom'
-                            ? 'bg-zinc-200 text-zinc-950 font-semibold shadow-sm'
-                            : 'text-zinc-400 hover:text-zinc-200'
-                        }`}
-                        onClick={() => {
-                          setCollectionMode('custom');
-                          if (discoveredCollections.length === 0) {
-                            handleScanCollections();
-                          }
-                        }}
-                        disabled={isCrawling}
-                      >
-                        {t('scope.custom_label')}
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* Compact Collections Selector List */}
-                {(discoveredCollections.length > 0 || collectionMode === 'custom') && (
-                  <div className="pt-2 space-y-2.5 border-t border-border/60">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold text-zinc-200 flex items-center gap-1.5">
-                        <Layers className="h-3.5 w-3.5 text-zinc-400" />
-                        <span>{t('collections.title', { count: discoveredCollections.length })}</span>
-                      </span>
+                      <label className="text-[11px] font-medium text-zinc-300 flex items-center gap-1.5">
+                        <ExternalLink className="h-3.5 w-3.5 text-zinc-400" />
+                        <span>{t('input.urls.title')}</span>
+                      </label>
                       <div className="flex items-center gap-1">
                         <button
                           type="button"
-                          onClick={handleSelectAllCollections}
+                          onClick={handlePasteClipboard}
                           disabled={isCrawling}
-                          className="text-[11px] text-zinc-400 hover:text-zinc-200 px-1.5 py-0.5 rounded hover:bg-zinc-800"
+                          className="text-[11px] text-zinc-400 hover:text-zinc-200 px-1.5 py-0.5 rounded hover:bg-zinc-800 transition-colors flex items-center gap-1"
+                          title="Dán nhanh từ clipboard"
                         >
-                          {t('collections.select_all')}
+                          <Copy className="h-3 w-3" />
+                          <span>{t('input.urls.paste')}</span>
                         </button>
                         <span className="text-zinc-600">|</span>
                         <button
                           type="button"
-                          onClick={handleDeselectAllCollections}
+                          onClick={handleLoadSampleUrls}
                           disabled={isCrawling}
-                          className="text-[11px] text-zinc-400 hover:text-zinc-200 px-1.5 py-0.5 rounded hover:bg-zinc-800"
+                          className="text-[11px] text-indigo-400 hover:text-indigo-200 px-1.5 py-0.5 rounded hover:bg-indigo-950/60 transition-colors flex items-center gap-1"
                         >
-                          {t('collections.deselect_all')}
+                          <Sparkles className="h-3 w-3" />
+                          <span>{t('input.urls.samples')}</span>
                         </button>
+                        {productUrlsText && (
+                          <>
+                            <span className="text-zinc-600">|</span>
+                            <button
+                              type="button"
+                              onClick={() => setProductUrlsText('')}
+                              disabled={isCrawling}
+                              className="text-[11px] text-red-400 hover:text-red-300 px-1.5 py-0.5 rounded hover:bg-red-950/40 transition-colors flex items-center gap-1"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              <span>{t('input.urls.clear')}</span>
+                            </button>
+                          </>
+                        )}
                       </div>
                     </div>
 
-                    <div className="relative">
-                      <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-500" />
-                      <Input
-                        type="text"
-                        placeholder={t('collections.search_placeholder')}
-                        value={collectionSearchQuery}
-                        onChange={(e) => setCollectionSearchQuery(e.target.value)}
-                        className="pl-8 h-8 text-xs bg-zinc-900 border-border"
-                      />
+                    <textarea
+                      id="product-urls-textarea"
+                      rows={8}
+                      placeholder={t('input.urls.placeholder')}
+                      className="w-full p-2.5 text-xs font-mono rounded-md bg-zinc-900/90 border border-border text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-zinc-400 resize-y leading-relaxed"
+                      value={productUrlsText}
+                      onChange={(e) => setProductUrlsText(e.target.value)}
+                      disabled={isCrawling}
+                    />
+
+                    {/* URL Stats Counter Pill */}
+                    <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-300 font-mono">
+                          {t('input.urls.detected', { count: parsedUrlsData.totalCount })}
+                        </span>
+                        {parsedUrlsData.valid.length > 0 && (
+                          <span className="px-2 py-0.5 rounded bg-emerald-950/60 border border-emerald-800/60 text-emerald-300 font-mono">
+                            {t('input.urls.valid', { count: parsedUrlsData.valid.length })}
+                          </span>
+                        )}
+                        {parsedUrlsData.invalid.length > 0 && (
+                          <span className="px-2 py-0.5 rounded bg-red-950/60 border border-red-800/60 text-red-300 font-mono">
+                            {t('input.urls.invalid', { count: parsedUrlsData.invalid.length })}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[10px] text-zinc-500 font-mono">
+                        1 link / dòng
+                      </span>
                     </div>
 
-                    {/* Compact Command Item Rows */}
-                    <div className="max-h-56 overflow-y-auto space-y-1 pr-1 divide-y divide-border/20 border border-border/60 rounded-md p-1 bg-zinc-950/40">
-                      {filteredDiscoveredCollections.length === 0 ? (
-                        <div className="py-4 text-center text-xs text-zinc-500">
-                          {t('collections.empty_hint')}
-                        </div>
-                      ) : (
-                        filteredDiscoveredCollections.map((col) => {
-                          const isSelected = selectedCollectionHandles.includes(col.handle);
-                          return (
-                            <div
-                              key={col.handle}
-                              onClick={() => !isCrawling && handleToggleCollection(col.handle)}
-                              className={`flex items-center gap-2.5 p-2 rounded cursor-pointer select-none transition-colors ${
-                                isSelected
-                                  ? 'bg-zinc-800/60 text-zinc-100'
-                                  : 'hover:bg-zinc-900/80 text-zinc-400'
-                              }`}
-                            >
-                              <Checkbox
-                                checked={isSelected}
-                                onCheckedChange={() => {}}
-                                className="pointer-events-none h-4 w-4 rounded border-zinc-600"
-                              />
+                    <p className="text-[10px] text-zinc-500 leading-tight">
+                      {t('input.urls.help')}
+                    </p>
+                  </div>
+                ) : (
+                  /* Store Mode */
+                  <>
+                    {/* Input & Scan Button */}
+                    <div className="space-y-2">
+                      <div className="relative">
+                        <Globe className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-500 pointer-events-none" />
+                        <Input
+                          id="url-input"
+                          type="text"
+                          placeholder={t('input.url.placeholder')}
+                          className="pl-9 h-10 text-xs sm:text-sm bg-zinc-900/80 border-border text-zinc-100 placeholder:text-zinc-500 font-mono focus-visible:ring-zinc-400"
+                          value={urlInput}
+                          onChange={(e) => handleUrlChange(e.target.value)}
+                          disabled={isCrawling}
+                        />
+                      </div>
 
-                              {col.image?.src ? (
-                                // eslint-disable-next-line @next/next/no-img-element
-                                <img
-                                  src={col.image.src}
-                                  alt={col.title}
-                                  className="h-7 w-7 rounded object-cover bg-zinc-800 shrink-0 border border-zinc-700/50"
-                                  loading="lazy"
-                                />
+                      {/* Platform Badge */}
+                      {parsedUrl.isValid && (
+                        <>
+                          {isDetectingPlatform && (
+                            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border bg-zinc-900/80 border-zinc-700/60 text-zinc-400">
+                              <RotateCcw className="h-3.5 w-3.5 animate-spin" />
+                              <span>{t('platform.detecting')}</span>
+                            </div>
+                          )}
+                          {!isDetectingPlatform && detectedPlatform !== 'unknown' && (
+                            <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border ${
+                              detectedPlatform === 'shopify'
+                                ? 'bg-emerald-950/60 border-emerald-800/60 text-emerald-300'
+                                : 'bg-indigo-950/60 border-indigo-800/60 text-indigo-300'
+                            }`}>
+                              {detectedPlatform === 'shopify' ? (
+                                <><ShieldCheck className="h-3.5 w-3.5" /><span>{t('platform.shopify')}</span></>
                               ) : (
-                                <div className="h-7 w-7 rounded bg-zinc-900 border border-zinc-800 flex items-center justify-center text-[10px] text-zinc-500 shrink-0">
-                                  📁
-                                </div>
-                              )}
-
-                              <div className="flex-1 min-w-0">
-                                <div className="text-xs font-medium truncate text-zinc-200">
-                                  {col.title}
-                                </div>
-                                <div className="text-[10px] font-mono text-zinc-500 truncate">
-                                  {col.handle}
-                                </div>
-                              </div>
-
-                              {col.products_count != null && (
-                                <span className="text-[10px] font-mono text-zinc-400 bg-zinc-900 px-1.5 py-0.5 rounded border border-zinc-800 shrink-0">
-                                  {col.products_count}
-                                </span>
+                                <><Zap className="h-3.5 w-3.5" /><span>{t('platform.bigcommerce')}</span></>
                               )}
                             </div>
-                          );
-                        })
+                          )}
+                        </>
+                      )}
+
+                      {/* Shopify: Scan Collections — show for shopify or unknown */}
+                      {!isDetectingPlatform && (detectedPlatform === 'shopify' || detectedPlatform === 'unknown') && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          onClick={handleScanCollections}
+                          disabled={!parsedUrl.isValid || isScanningCollections || isCrawling}
+                          className="w-full h-9 gap-2 text-xs font-medium border border-border bg-zinc-800/80 hover:bg-zinc-800 text-zinc-200"
+                        >
+                          {isScanningCollections ? (
+                            <>
+                              <RotateCcw className="h-3.5 w-3.5 animate-spin text-zinc-300" />
+                              <span>{t('button.scanning_collections')}</span>
+                            </>
+                          ) : (
+                            <>
+                              <Layers className="h-3.5 w-3.5 text-zinc-400" />
+                              <span>{t('button.scan_collections')}</span>
+                            </>
+                          )}
+                        </Button>
+                      )}
+
+                      {/* BigCommerce: Scan Sitemap — show for bigcommerce or unknown */}
+                      {!isDetectingPlatform && (detectedPlatform === 'bigcommerce' || detectedPlatform === 'unknown') && (
+                        <div className="space-y-1.5">
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={handleScanBigCommerceSitemap}
+                            disabled={!parsedUrl.isValid || isScanningBcSitemap || isCrawling}
+                            className="w-full h-9 gap-2 text-xs font-medium border border-indigo-700/60 bg-indigo-900/40 hover:bg-indigo-900/60 text-indigo-200"
+                          >
+                            {isScanningBcSitemap ? (
+                              <>
+                                <RotateCcw className="h-3.5 w-3.5 animate-spin text-indigo-300" />
+                                <span>{t('button.scanning_sitemap')}</span>
+                              </>
+                            ) : (
+                              <>
+                                <Database className="h-3.5 w-3.5 text-indigo-400" />
+                                <span>{t('button.scan_sitemap')}</span>
+                              </>
+                            )}
+                          </Button>
+                          {bcProductUrls.length > 0 && (
+                            <div className="flex gap-2 text-[10px] text-zinc-400">
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-950 border border-indigo-800/60 text-indigo-300">
+                                {t('badge.products_count', { count: bcProductUrls.length })}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800">
+                                {t('badge.categories_count', { count: bcCategoryUrls.length })}
+                              </span>
+                            </div>
+                          )}
+                        </div>
                       )}
                     </div>
-                  </div>
+
+                    {/* Quick Presets */}
+                    <div className="pt-1 flex items-center gap-1.5 flex-wrap text-xs">
+                      <span className="text-[11px] text-zinc-500">{t('presets.shopify')}</span>
+                      <button
+                        type="button"
+                        className="px-2 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 border border-zinc-800 text-[11px] transition-colors"
+                        onClick={() => handleUrlChange('https://allbirds.com')}
+                        disabled={isCrawling}
+                      >
+                        Allbirds
+                      </button>
+                      <button
+                        type="button"
+                        className="px-2 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 border border-zinc-800 text-[11px] transition-colors"
+                        onClick={() => handleUrlChange('https://gymshark.com')}
+                        disabled={isCrawling}
+                      >
+                        Gymshark
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-wrap text-xs">
+                      <span className="text-[11px] text-zinc-500">{t('presets.bigcommerce')}</span>
+                      <button
+                        type="button"
+                        className="px-2 py-0.5 rounded bg-indigo-900/60 hover:bg-indigo-800/60 text-indigo-300 hover:text-indigo-100 border border-indigo-700/60 text-[11px] transition-colors"
+                        onClick={() => handleUrlChange('https://www.thejollychristmasshop.com')}
+                        disabled={isCrawling}
+                      >
+                        Jolly Christmas
+                      </button>
+                    </div>
+
+                    {/* Target Scope Toggle */}
+                    {parsedUrl.isValid && (
+                      <div className="p-3 rounded-lg bg-zinc-900/90 border border-border space-y-2.5">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="text-zinc-400 font-medium">{t('scope.label')}</span>
+                          <span className="text-zinc-200 font-mono text-[11px]">
+                            {collectionMode === 'all'
+                              ? t('scope.all_desc')
+                              : t('scope.custom_desc', { selected: selectedCollectionHandles.length, total: discoveredCollections.length })}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-1.5 bg-zinc-950 p-1 rounded-md border border-zinc-800">
+                          <button
+                            type="button"
+                            className={`py-1.5 text-xs font-medium rounded transition-colors ${
+                              collectionMode === 'all'
+                                ? 'bg-zinc-200 text-zinc-950 font-semibold shadow-sm'
+                                : 'text-zinc-400 hover:text-zinc-200'
+                            }`}
+                            onClick={() => setCollectionMode('all')}
+                            disabled={isCrawling}
+                          >
+                            {t('scope.all_label')}
+                          </button>
+                          <button
+                            type="button"
+                            className={`py-1.5 text-xs font-medium rounded transition-colors ${
+                              collectionMode === 'custom'
+                                ? 'bg-zinc-200 text-zinc-950 font-semibold shadow-sm'
+                                : 'text-zinc-400 hover:text-zinc-200'
+                            }`}
+                            onClick={() => {
+                              setCollectionMode('custom');
+                              if (discoveredCollections.length === 0) {
+                                handleScanCollections();
+                              }
+                            }}
+                            disabled={isCrawling}
+                          >
+                            {t('scope.custom_label')}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Compact Collections Selector List */}
+                    {(discoveredCollections.length > 0 || collectionMode === 'custom') && (
+                      <div className="pt-2 space-y-2.5 border-t border-border/60">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-semibold text-zinc-200 flex items-center gap-1.5">
+                            <Layers className="h-3.5 w-3.5 text-zinc-400" />
+                            <span>{t('collections.title', { count: discoveredCollections.length })}</span>
+                          </span>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={handleSelectAllCollections}
+                              disabled={isCrawling}
+                              className="text-[11px] text-zinc-400 hover:text-zinc-200 px-1.5 py-0.5 rounded hover:bg-zinc-800"
+                            >
+                              {t('collections.select_all')}
+                            </button>
+                            <span className="text-zinc-600">|</span>
+                            <button
+                              type="button"
+                              onClick={handleDeselectAllCollections}
+                              disabled={isCrawling}
+                              className="text-[11px] text-zinc-400 hover:text-zinc-200 px-1.5 py-0.5 rounded hover:bg-zinc-800"
+                            >
+                              {t('collections.deselect_all')}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="relative">
+                          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-500" />
+                          <Input
+                            type="text"
+                            placeholder={t('collections.search_placeholder')}
+                            value={collectionSearchQuery}
+                            onChange={(e) => setCollectionSearchQuery(e.target.value)}
+                            className="pl-8 h-8 text-xs bg-zinc-900 border-border"
+                          />
+                        </div>
+
+                        {/* Compact Command Item Rows */}
+                        <div className="max-h-56 overflow-y-auto space-y-1 pr-1 divide-y divide-border/20 border border-border/60 rounded-md p-1 bg-zinc-950/40">
+                          {filteredDiscoveredCollections.length === 0 ? (
+                            <div className="py-4 text-center text-xs text-zinc-500">
+                              {t('collections.empty_hint')}
+                            </div>
+                          ) : (
+                            filteredDiscoveredCollections.map((col) => {
+                              const isSelected = selectedCollectionHandles.includes(col.handle);
+                              return (
+                                <div
+                                  key={col.handle}
+                                  onClick={() => !isCrawling && handleToggleCollection(col.handle)}
+                                  className={`flex items-center gap-2.5 p-2 rounded cursor-pointer select-none transition-colors ${
+                                    isSelected
+                                      ? 'bg-zinc-800/60 text-zinc-100'
+                                      : 'hover:bg-zinc-900/80 text-zinc-400'
+                                  }`}
+                                >
+                                  <Checkbox
+                                    checked={isSelected}
+                                    onCheckedChange={() => {}}
+                                    className="pointer-events-none h-4 w-4 rounded border-zinc-600"
+                                  />
+
+                                  {col.image?.src ? (
+                                    // eslint-disable-next-line @next/next/no-img-element
+                                    <img
+                                      src={col.image.src}
+                                      alt={col.title}
+                                      className="h-7 w-7 rounded object-cover bg-zinc-800 shrink-0 border border-zinc-700/50"
+                                      loading="lazy"
+                                    />
+                                  ) : (
+                                    <div className="h-7 w-7 rounded bg-zinc-900 border border-zinc-800 flex items-center justify-center text-[10px] text-zinc-500 shrink-0">
+                                      📁
+                                    </div>
+                                  )}
+
+                                  <div className="flex-1 min-w-0">
+                                    <div className="text-xs font-medium truncate text-zinc-200">
+                                      {col.title}
+                                    </div>
+                                    <div className="text-[10px] font-mono text-zinc-500 truncate">
+                                      {col.handle}
+                                    </div>
+                                  </div>
+
+                                  {col.products_count != null && (
+                                    <span className="text-[10px] font-mono text-zinc-400 bg-zinc-900 px-1.5 py-0.5 rounded border border-zinc-800 shrink-0">
+                                      {col.products_count}
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </>
                 )}
               </CardContent>
             </Card>
@@ -1463,6 +1845,102 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
               </CardHeader>
 
               <CardContent className="p-5 space-y-4">
+                {/* Target Market & Highest Exchange Rate Conversion */}
+                <div className="p-3 rounded-lg bg-zinc-900/90 border border-border space-y-2.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-zinc-200 flex items-center gap-1.5">
+                      <Coins className="h-3.5 w-3.5 text-amber-400" />
+                      <span>{t('settings.market.label')}</span>
+                    </span>
+                    <span className="text-[11px] font-mono text-zinc-400">
+                      {effectiveTargetCurrency !== 'ORIGINAL' ? `${effectiveSourceCurrency} → ${effectiveTargetCurrency}` : 'Gốc'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    {/* Target Market Dropdown */}
+                    <div className="space-y-1">
+                      <label className="text-[10px] text-zinc-400 font-medium">Bán tại thị trường:</label>
+                      <select
+                        value={targetMarket}
+                        onChange={(e) => {
+                          setTargetMarket(e.target.value);
+                          setManualExchangeRate(null);
+                        }}
+                        disabled={isCrawling}
+                        className="w-full h-8 rounded border border-border bg-zinc-950 px-2 text-xs text-zinc-200 focus:outline-none focus:ring-1 focus:ring-zinc-400"
+                      >
+                        {TARGET_MARKETS.map((m) => (
+                          <option key={m.code} value={m.code}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* Source Currency Dropdown */}
+                    <div className="space-y-1">
+                      <label className="text-[10px] text-zinc-400 font-medium">{t('settings.source_currency.label')}:</label>
+                      <select
+                        value={sourceCurrency}
+                        onChange={(e) => {
+                          setSourceCurrency(e.target.value);
+                          setManualExchangeRate(null);
+                        }}
+                        disabled={isCrawling}
+                        className="w-full h-8 rounded border border-border bg-zinc-950 px-2 text-xs text-zinc-200 focus:outline-none focus:ring-1 focus:ring-zinc-400"
+                      >
+                        {SOURCE_CURRENCIES.map((s) => (
+                          <option key={s.code} value={s.code}>
+                            {s.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Exchange Rate Field */}
+                  {effectiveTargetCurrency !== 'ORIGINAL' && (
+                    <div className="pt-2 border-t border-border/50 flex items-center justify-between gap-3 text-xs">
+                      <div className="space-y-0.5">
+                        <div className="text-[11px] font-medium text-zinc-300 flex items-center gap-1.5">
+                          <span>{t('settings.exchange_rate.label')} ({effectiveSourceCurrency} → {effectiveTargetCurrency}):</span>
+                          <span className="px-1.5 py-0.2 rounded text-[10px] bg-amber-950/70 text-amber-300 border border-amber-800/60 font-mono">
+                            ⚡ Tỷ giá cao nhất
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-zinc-500">
+                          {effectiveSourceCurrency === 'GBP' && effectiveTargetCurrency === 'USD'
+                            ? 'Tự động áp dụng tỷ giá cao nhất (1 GBP = 1.35 USD)'
+                            : `1 ${effectiveSourceCurrency} = ${activeExchangeRate} ${effectiveTargetCurrency}`}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <Input
+                          type="number"
+                          step="0.01"
+                          min="0.0001"
+                          value={activeExchangeRate}
+                          onChange={(e) => setManualExchangeRate(parseFloat(e.target.value) || 1.0)}
+                          disabled={isCrawling}
+                          className="w-20 h-7 text-xs font-mono text-right bg-zinc-950 border-border"
+                        />
+                        {manualExchangeRate !== null && (
+                          <button
+                            type="button"
+                            onClick={() => setManualExchangeRate(null)}
+                            className="text-[10px] text-zinc-400 hover:text-zinc-200 underline"
+                            title="Đặt lại tỷ giá cao nhất mặc định"
+                          >
+                            Reset
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 {/* Advanced Drawer */}
                 {isAdvancedOpen && (
                   <div className="space-y-3 p-3.5 rounded-lg bg-zinc-900/60 border border-border text-xs">
@@ -1573,7 +2051,29 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                 {/* Primary Action Buttons */}
                 <div className="space-y-2">
                   {!isCrawling ? (
-                    (detectedPlatform === 'bigcommerce' || (detectedPlatform !== 'shopify' && bcProductUrls.length > 0)) ? (
+                    inputMode === 'urls' ? (
+                      <Button
+                        type="button"
+                        variant="default"
+                        size="lg"
+                        onClick={handleStartUrlsCrawl}
+                        disabled={parsedUrlsData.valid.length === 0}
+                        className="w-full h-11 text-xs sm:text-sm font-semibold gap-2 bg-zinc-100 text-zinc-950 hover:bg-zinc-200"
+                      >
+                        <Play className="h-4 w-4 fill-current" />
+                        <span>
+                          {parsedUrlsData.valid.length > 0
+                            ? t('button.start_urls_count', {
+                                count:
+                                  typeof maxProductsLimit === 'number'
+                                    ? Math.min(maxProductsLimit, parsedUrlsData.valid.length)
+                                    : parsedUrlsData.valid.length,
+                              })
+                            : t('button.start_urls_empty')}
+                        </span>
+                        <ArrowRight className="h-4 w-4 ml-1 opacity-70" />
+                      </Button>
+                    ) : (detectedPlatform === 'bigcommerce' || (detectedPlatform !== 'shopify' && bcProductUrls.length > 0)) ? (
                       <Button
                         type="button"
                         variant="default"
@@ -1867,7 +2367,9 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                             <TableHead className="text-xs font-semibold text-zinc-400">{t('table.col_collection')}</TableHead>
                             <TableHead className="text-xs font-semibold text-zinc-400">{t('table.col_vendor')}</TableHead>
                             <TableHead className="text-xs font-semibold text-zinc-400">{t('table.col_variants')}</TableHead>
-                            <TableHead className="text-xs font-semibold text-zinc-400">{t('table.col_price')}</TableHead>
+                            <TableHead className="text-xs font-semibold text-zinc-400">
+                              {t('table.col_price')} {effectiveTargetCurrency !== 'ORIGINAL' ? `(${effectiveTargetCurrency})` : ''}
+                            </TableHead>
                             <TableHead className="text-xs font-semibold text-zinc-400">{t('table.col_tags')}</TableHead>
                           </TableRow>
                         </TableHeader>
@@ -1875,6 +2377,12 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                           {filteredProducts.slice(0, 150).map((prod) => {
                             const firstImg = prod.images?.[0]?.src;
                             const priceMin = prod.variants?.[0]?.price;
+                            const displayConvertedPrice = formatCurrencyPrice(
+                              priceMin || '0',
+                              effectiveTargetCurrency,
+                              activeExchangeRate,
+                              exportConfig.priceMultiplier
+                            );
                             return (
                               <TableRow key={prod.id || prod.handle} className="hover:bg-zinc-800/30 border-b border-border/50">
                                 <TableCell className="p-2.5">
@@ -1916,7 +2424,12 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                                   </span>
                                 </TableCell>
                                 <TableCell className="font-mono font-semibold text-xs text-emerald-400">
-                                  {priceMin || '-'}
+                                  <div>{priceMin ? displayConvertedPrice : '-'}</div>
+                                  {activeExchangeRate !== 1.0 && priceMin && (
+                                    <div className="text-[10px] text-zinc-500 font-normal">
+                                      Gốc: {prod._sourceCurrency || effectiveSourceCurrency} {priceMin}
+                                    </div>
+                                  )}
                                 </TableCell>
                                 <TableCell className="max-w-[140px] text-[10px] text-zinc-500 truncate" title={Array.isArray(prod.tags) ? prod.tags.join(', ') : prod.tags}>
                                   {Array.isArray(prod.tags) ? prod.tags.join(', ') : prod.tags || '-'}

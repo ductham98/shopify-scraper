@@ -62,6 +62,9 @@ export interface ShopifyProduct {
   status?: string;
   template_suffix?: string | null;
   collections?: string[];
+  _sourceCurrency?: string;
+  _targetCurrency?: string;
+  _originalPrice?: string;
 }
 
 export interface ShopifyCollection {
@@ -101,6 +104,10 @@ export interface ExportConfig {
   includeCollectionColumn: boolean;
   autoAddCollectionToTags: boolean;
   targetCollection?: string;
+  targetMarket?: string;
+  targetCurrency?: string;
+  sourceCurrency?: string;
+  exchangeRate?: number;
 }
 
 export interface CrawlStats {

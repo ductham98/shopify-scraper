@@ -88,3 +88,85 @@ export function buildCollectionsEndpoint(baseUrl: string, page: number = 1, limi
   const cleanBase = baseUrl.replace(/\/+$/, '');
   return `${cleanBase}/collections.json?limit=${limit}&page=${page}`;
 }
+
+export interface ParsedProductUrl {
+  isValid: boolean;
+  rawUrl: string;
+  normalizedUrl: string;
+  baseUrl: string;
+  handle?: string;
+  collectionHandle?: string;
+  isShopifyPattern: boolean;
+}
+
+/**
+ * Parses an individual product link to extract domain, handle, and collection.
+ */
+export function parseProductUrl(input: string): ParsedProductUrl {
+  const trimmed = input.trim();
+  if (!trimmed) {
+    return {
+      isValid: false,
+      rawUrl: input,
+      normalizedUrl: '',
+      baseUrl: '',
+      isShopifyPattern: false,
+    };
+  }
+
+  let normalized = trimmed;
+  if (!/^https?:\/\//i.test(normalized)) {
+    normalized = `https://${normalized}`;
+  }
+
+  try {
+    const urlObj = new URL(normalized);
+    if (!urlObj.hostname || !urlObj.hostname.includes('.')) {
+      return {
+        isValid: false,
+        rawUrl: input,
+        normalizedUrl: normalized,
+        baseUrl: '',
+        isShopifyPattern: false,
+      };
+    }
+
+    const baseUrl = `${urlObj.protocol}//${urlObj.host}`;
+    const pathname = urlObj.pathname;
+
+    const productMatch = pathname.match(/\/products\/([^/?#]+)/i);
+    const collectionMatch = pathname.match(/\/collections\/([^/?#]+)\/products\//i);
+
+    if (productMatch && productMatch[1]) {
+      let handle = decodeURIComponent(productMatch[1]).toLowerCase();
+      if (handle.endsWith('.json')) handle = handle.replace(/\.json$/, '');
+      if (handle.endsWith('.js')) handle = handle.replace(/\.js$/, '');
+
+      return {
+        isValid: true,
+        rawUrl: input,
+        normalizedUrl: normalized,
+        baseUrl,
+        handle,
+        collectionHandle: collectionMatch && collectionMatch[1] ? decodeURIComponent(collectionMatch[1]).toLowerCase() : undefined,
+        isShopifyPattern: true,
+      };
+    }
+
+    return {
+      isValid: true,
+      rawUrl: input,
+      normalizedUrl: normalized,
+      baseUrl,
+      isShopifyPattern: false,
+    };
+  } catch {
+    return {
+      isValid: false,
+      rawUrl: input,
+      normalizedUrl: normalized,
+      baseUrl: '',
+      isShopifyPattern: false,
+    };
+  }
+}

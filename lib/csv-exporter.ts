@@ -46,13 +46,15 @@ function normalizeTags(tags: string | string[], extraTag?: string, extraCollecti
 }
 
 /**
- * Calculates adjusted price based on multiplier
+ * Calculates adjusted price based on multiplier and exchange rate
  */
-function calculatePrice(rawPrice: string | null | undefined, multiplier: number): string {
+function calculatePrice(rawPrice: string | null | undefined, multiplier: number, exchangeRate: number = 1.0): string {
   if (!rawPrice) return '';
   const num = parseFloat(rawPrice);
   if (isNaN(num)) return rawPrice;
-  const adjusted = num * multiplier;
+  const rate = exchangeRate > 0 ? exchangeRate : 1.0;
+  const mult = multiplier > 0 ? multiplier : 1.0;
+  const adjusted = num * rate * mult;
   return adjusted % 1 === 0 ? adjusted.toFixed(0) : adjusted.toFixed(2);
 }
 
@@ -197,8 +199,8 @@ export function generateShopifyProductCsv(products: ShopifyProduct[], config: Ex
         ? (variant.inventory_quantity != null ? String(variant.inventory_quantity) : String(config.defaultInventoryQty))
         : String(config.defaultInventoryQty);
 
-      const price = variant ? calculatePrice(variant.price, config.priceMultiplier) : '';
-      const comparePrice = variant ? calculatePrice(variant.compare_at_price, config.priceMultiplier) : '';
+      const price = variant ? calculatePrice(variant.price, config.priceMultiplier, config.exchangeRate || 1.0) : '';
+      const comparePrice = variant ? calculatePrice(variant.compare_at_price, config.priceMultiplier, config.exchangeRate || 1.0) : '';
 
       const row: string[] = [
         handle, // Handle
