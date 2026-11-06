@@ -60,7 +60,9 @@ import {
   SOURCE_CURRENCIES,
   getHighestExchangeRate,
   fetchHighestExchangeRate,
+  fetchLiveWiseRate,
   detectCurrencyFromUrl,
+  probeStoreCurrency,
   formatCurrencyPrice,
 } from '../lib/currency';
 
@@ -93,9 +95,6 @@ function ScraperApp() {
 
   // Target Market & Currency Conversion state
   const [targetMarket, setTargetMarket] = useState<string>('US');
-  const [sourceCurrency, setSourceCurrency] = useState<string>('AUTO');
-  const [manualExchangeRate, setManualExchangeRate] = useState<number | null>(null);
-  const [isRateLoading, setIsRateLoading] = useState(false);
 
   // Platform detection
   const [detectedPlatform, setDetectedPlatform] = useState<Platform>('unknown');
@@ -178,41 +177,20 @@ function ScraperApp() {
     };
   }, [productUrlsText]);
 
-  // Determine effective source currency
-  const effectiveSourceCurrency = useMemo(() => {
-    if (sourceCurrency !== 'AUTO') return sourceCurrency;
-    if (inputMode === 'store' && urlInput.trim()) {
-      return detectCurrencyFromUrl(urlInput);
-    }
-    if (inputMode === 'urls' && parsedUrlsData.valid.length > 0) {
-      return detectCurrencyFromUrl(parsedUrlsData.valid[0].normalizedUrl);
-    }
-    return 'USD';
-  }, [sourceCurrency, inputMode, urlInput, parsedUrlsData]);
-
   // Determine target currency from targetMarket
   const effectiveTargetCurrency = useMemo(() => {
     const market = TARGET_MARKETS.find((m) => m.code === targetMarket);
     return market ? market.currency : 'USD';
   }, [targetMarket]);
 
-  // Benchmark highest exchange rate
-  const benchmarkHighestRate = useMemo(() => {
-    return getHighestExchangeRate(effectiveSourceCurrency, effectiveTargetCurrency);
-  }, [effectiveSourceCurrency, effectiveTargetCurrency]);
-
-  const activeExchangeRate = manualExchangeRate !== null ? manualExchangeRate : benchmarkHighestRate;
-
-  // Sync exchange rate & market into exportConfig
+  // Sync target market & target currency into exportConfig
   useEffect(() => {
     setExportConfig((prev) => ({
       ...prev,
       targetMarket,
       targetCurrency: effectiveTargetCurrency,
-      sourceCurrency: effectiveSourceCurrency,
-      exchangeRate: activeExchangeRate,
     }));
-  }, [targetMarket, effectiveTargetCurrency, effectiveSourceCurrency, activeExchangeRate]);
+  }, [targetMarket, effectiveTargetCurrency]);
 
   // Detect platform by probing actual endpoints (debounced 600ms)
   useEffect(() => {
@@ -489,6 +467,7 @@ function ScraperApp() {
     addLog(`[BigCommerce] Bắt đầu cào ${total} sản phẩm kèm Collection từ ${parsedUrl.baseUrl}...`);
 
     const loadedProductsMap = new Map<string, ShopifyProduct>();
+    const sessionWiseRates = new Map<string, number>();
     let successCount = 0;
     let errorCount = 0;
     let currentIndex = 0;
@@ -528,6 +507,27 @@ function ScraperApp() {
           }
 
           const product = data.product as ShopifyProduct;
+          const bcCurrency = (data.product as unknown as Record<string, string>)._currency || detectCurrencyFromUrl(productUrl) || 'USD';
+          let bcRate = 1.0;
+          if (effectiveTargetCurrency !== 'ORIGINAL') {
+            if (bcCurrency === effectiveTargetCurrency) {
+              bcRate = 1.0;
+            } else {
+              const pairKey = `${bcCurrency}->${effectiveTargetCurrency}`;
+              if (sessionWiseRates.has(pairKey)) {
+                bcRate = sessionWiseRates.get(pairKey)!;
+              } else {
+                bcRate = await fetchLiveWiseRate(bcCurrency, effectiveTargetCurrency);
+                sessionWiseRates.set(pairKey, bcRate);
+                addLog(`⚡ [Tỷ giá Wise] 1 ${bcCurrency} = ${bcRate} ${effectiveTargetCurrency} (wise.com)`);
+              }
+            }
+          }
+          product._sourceCurrency = bcCurrency;
+          product._targetCurrency = effectiveTargetCurrency;
+          product._exchangeRate = bcRate;
+          product._originalPrice = product.variants?.[0]?.price || '0';
+
           const key = String(product.id || product.handle);
           loadedProductsMap.set(key, product);
           successCount++;
@@ -690,6 +690,19 @@ function ScraperApp() {
     const loadedProductsMap = new Map<string, ShopifyProduct>();
     const loadedCollections: ShopifyCollection[] = [...discoveredCollections];
 
+    // Probe store currency and fetch live Wise rate if needed
+    let storeCurrency = 'USD';
+    let storeWiseRate = 1.0;
+    try {
+      storeCurrency = await probeStoreCurrency(baseUrl);
+      if (effectiveTargetCurrency !== 'ORIGINAL' && storeCurrency !== effectiveTargetCurrency) {
+        storeWiseRate = await fetchLiveWiseRate(storeCurrency, effectiveTargetCurrency);
+        addLog(`⚡ [Tỷ giá Wise] Store: ${storeCurrency} → Đích: ${effectiveTargetCurrency} | 1 ${storeCurrency} = ${storeWiseRate} ${effectiveTargetCurrency} (wise.com)`);
+      }
+    } catch {
+      // Ignore
+    }
+
     try {
       if (collectionMode === 'custom') {
         let knownCols = [...discoveredCollections];
@@ -779,6 +792,10 @@ function ScraperApp() {
                   }
                 } else {
                   prod.collections = [colTitle];
+                  prod._sourceCurrency = storeCurrency;
+                  prod._targetCurrency = effectiveTargetCurrency;
+                  prod._exchangeRate = storeWiseRate;
+                  prod._originalPrice = prod.variants?.[0]?.price || '0';
                   loadedProductsMap.set(key, prod);
                 }
               }
@@ -885,6 +902,10 @@ function ScraperApp() {
                   prod.collections = ['All'];
                 }
               }
+              prod._sourceCurrency = storeCurrency;
+              prod._targetCurrency = effectiveTargetCurrency;
+              prod._exchangeRate = storeWiseRate;
+              prod._originalPrice = prod.variants?.[0]?.price || '0';
               loadedProductsMap.set(key, prod);
 
               // Dynamically register collection if not 'All'
@@ -966,14 +987,11 @@ function ScraperApp() {
   const handleLoadSampleUrls = () => {
     const samples = [
       'https://allbirds.co.uk/products/mens-tree-runners',
-      'https://allbirds.co.uk/products/womens-wool-runners',
       'https://allbirds.com/products/mens-tree-dasher-2',
       'https://www.thejollychristmasshop.com/department-56-national-lampoon-s-christmas-vacation-village-clark-don-t-provoke-them-figure-6013594/',
     ].join('\n');
     setProductUrlsText(samples);
-    setSourceCurrency('GBP');
     setTargetMarket('US');
-    setManualExchangeRate(null);
   };
 
   // ─── Batch Product URLs Crawl ──────────────────────────────────────────────
@@ -996,11 +1014,12 @@ function ScraperApp() {
       : parsedUrlsData.valid.length;
 
     addLog(`Bắt đầu cào ${totalToCrawl} sản phẩm từ danh sách link...`);
-    if (effectiveTargetCurrency !== 'ORIGINAL' && activeExchangeRate !== 1.0) {
-      addLog(`[Quy đổi tiền tệ] ${effectiveSourceCurrency} → ${effectiveTargetCurrency} | Tỷ giá cao nhất: ${activeExchangeRate} (Markup: ${exportConfig.priceMultiplier}x)`);
+    if (effectiveTargetCurrency !== 'ORIGINAL') {
+      addLog(`[Quy đổi tiền tệ mục tiêu] Tự động cập nhật tỷ giá trực tiếp từ Wise (wise.com) sang ${effectiveTargetCurrency} cho từng sản phẩm.`);
     }
 
     const loadedProductsMap = new Map<string, ShopifyProduct>();
+    const sessionWiseRates = new Map<string, number>();
     let errorCount = 0;
 
     for (let i = 0; i < totalToCrawl; i++) {
@@ -1014,7 +1033,17 @@ function ScraperApp() {
 
       try {
         let product: ShopifyProduct | null = null;
-        let detectedCurrency = effectiveSourceCurrency;
+        let detectedCurrency = 'USD';
+
+        // Detect currency from URL pattern (domain, subdomains, path, query param)
+        const urlCurrency = detectCurrencyFromUrl(item.normalizedUrl);
+        if (urlCurrency !== 'USD') {
+          detectedCurrency = urlCurrency;
+        } else if (item.isShopifyPattern) {
+          // Probe Shopify store currency if available
+          const probed = await probeStoreCurrency(item.baseUrl);
+          if (probed) detectedCurrency = probed;
+        }
 
         // 1. Try Shopify public JSON endpoint if it looks like Shopify (/products/<handle>)
         if (item.isShopifyPattern && item.handle) {
@@ -1024,8 +1053,6 @@ function ScraperApp() {
             const data = await res.json();
             if (res.ok && data.product) {
               product = data.product as ShopifyProduct;
-              const urlCurrency = detectCurrencyFromUrl(item.normalizedUrl);
-              if (urlCurrency) detectedCurrency = urlCurrency;
             }
           } catch {
             // Fallback to HTML/JSON-LD proxy
@@ -1072,11 +1099,29 @@ function ScraperApp() {
           }
         }
 
+        // Calculate product-specific live exchange rate from Wise
+        let productRate = 1.0;
+        if (effectiveTargetCurrency !== 'ORIGINAL') {
+          if (detectedCurrency === effectiveTargetCurrency) {
+            productRate = 1.0;
+          } else {
+            const pairKey = `${detectedCurrency}->${effectiveTargetCurrency}`;
+            if (sessionWiseRates.has(pairKey)) {
+              productRate = sessionWiseRates.get(pairKey)!;
+            } else {
+              productRate = await fetchLiveWiseRate(detectedCurrency, effectiveTargetCurrency);
+              sessionWiseRates.set(pairKey, productRate);
+              addLog(`⚡ [Tỷ giá Wise] 1 ${detectedCurrency} = ${productRate} ${effectiveTargetCurrency} (wise.com)`);
+            }
+          }
+        }
+
         // Save original and converted pricing metadata
         const rawOrigPrice = product.variants?.[0]?.price || '0';
         product._sourceCurrency = detectedCurrency;
         product._targetCurrency = effectiveTargetCurrency;
         product._originalPrice = rawOrigPrice;
+        product._exchangeRate = productRate;
 
         const key = String(product.id || product.handle || `prod-${currentIdx}`);
         loadedProductsMap.set(key, product);
@@ -1107,10 +1152,14 @@ function ScraperApp() {
         const priceDisplay = formatCurrencyPrice(
           rawOrigPrice,
           effectiveTargetCurrency,
-          activeExchangeRate,
+          productRate,
           exportConfig.priceMultiplier
         );
-        addLog(`✓ [${currentIdx}/${totalToCrawl}] "${product.title.slice(0, 32)}..." — ${priceDisplay} (${product.variants?.length || 1} biến thể, ${product.images?.length || 0} ảnh)`);
+
+        const rateNotice = (effectiveTargetCurrency !== 'ORIGINAL' && detectedCurrency !== effectiveTargetCurrency)
+          ? ` [Wise: 1 ${detectedCurrency} = ${productRate} ${effectiveTargetCurrency}]`
+          : ` [${detectedCurrency}]`;
+        addLog(`✓ [${currentIdx}/${totalToCrawl}] "${product.title.slice(0, 32)}..." — ${priceDisplay}${rateNotice} (${product.variants?.length || 1} biến thể, ${product.images?.length || 0} ảnh)`);
 
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -1846,99 +1895,61 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
 
               <CardContent className="p-5 space-y-4">
                 {/* Target Market & Highest Exchange Rate Conversion */}
-                <div className="p-3 rounded-lg bg-zinc-900/90 border border-border space-y-2.5">
+                {/* Target Market & Auto Currency Conversion */}
+                <div className="p-3.5 rounded-lg bg-zinc-900/90 border border-border space-y-2.5">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-semibold text-zinc-200 flex items-center gap-1.5">
                       <Coins className="h-3.5 w-3.5 text-amber-400" />
                       <span>{t('settings.market.label')}</span>
                     </span>
-                    <span className="text-[11px] font-mono text-zinc-400">
-                      {effectiveTargetCurrency !== 'ORIGINAL' ? `${effectiveSourceCurrency} → ${effectiveTargetCurrency}` : 'Gốc'}
+                    <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-amber-950/60 border border-amber-800/60 text-amber-300">
+                      {effectiveTargetCurrency !== 'ORIGINAL' ? `Đích: ${effectiveTargetCurrency}` : 'Giữ nguyên gốc'}
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    {/* Target Market Dropdown */}
-                    <div className="space-y-1">
-                      <label className="text-[10px] text-zinc-400 font-medium">Bán tại thị trường:</label>
-                      <select
-                        value={targetMarket}
-                        onChange={(e) => {
-                          setTargetMarket(e.target.value);
-                          setManualExchangeRate(null);
-                        }}
-                        disabled={isCrawling}
-                        className="w-full h-8 rounded border border-border bg-zinc-950 px-2 text-xs text-zinc-200 focus:outline-none focus:ring-1 focus:ring-zinc-400"
-                      >
-                        {TARGET_MARKETS.map((m) => (
-                          <option key={m.code} value={m.code}>
-                            {m.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    {/* Source Currency Dropdown */}
-                    <div className="space-y-1">
-                      <label className="text-[10px] text-zinc-400 font-medium">{t('settings.source_currency.label')}:</label>
-                      <select
-                        value={sourceCurrency}
-                        onChange={(e) => {
-                          setSourceCurrency(e.target.value);
-                          setManualExchangeRate(null);
-                        }}
-                        disabled={isCrawling}
-                        className="w-full h-8 rounded border border-border bg-zinc-950 px-2 text-xs text-zinc-200 focus:outline-none focus:ring-1 focus:ring-zinc-400"
-                      >
-                        {SOURCE_CURRENCIES.map((s) => (
-                          <option key={s.code} value={s.code}>
-                            {s.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                  <div className="space-y-1">
+                    <select
+                      value={targetMarket}
+                      onChange={(e) => setTargetMarket(e.target.value)}
+                      disabled={isCrawling}
+                      className="w-full h-9 rounded-md border border-border bg-zinc-950 px-3 text-xs text-zinc-100 font-medium focus:outline-none focus:ring-1 focus:ring-zinc-400 cursor-pointer"
+                    >
+                      {TARGET_MARKETS.map((m) => (
+                        <option key={m.code} value={m.code}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
-                  {/* Exchange Rate Field */}
-                  {effectiveTargetCurrency !== 'ORIGINAL' && (
-                    <div className="pt-2 border-t border-border/50 flex items-center justify-between gap-3 text-xs">
-                      <div className="space-y-0.5">
-                        <div className="text-[11px] font-medium text-zinc-300 flex items-center gap-1.5">
-                          <span>{t('settings.exchange_rate.label')} ({effectiveSourceCurrency} → {effectiveTargetCurrency}):</span>
-                          <span className="px-1.5 py-0.2 rounded text-[10px] bg-amber-950/70 text-amber-300 border border-amber-800/60 font-mono">
-                            ⚡ Tỷ giá cao nhất
-                          </span>
-                        </div>
-                        <p className="text-[10px] text-zinc-500">
-                          {effectiveSourceCurrency === 'GBP' && effectiveTargetCurrency === 'USD'
-                            ? 'Tự động áp dụng tỷ giá cao nhất (1 GBP = 1.35 USD)'
-                            : `1 ${effectiveSourceCurrency} = ${activeExchangeRate} ${effectiveTargetCurrency}`}
-                        </p>
-                      </div>
-
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <Input
-                          type="number"
-                          step="0.01"
-                          min="0.0001"
-                          value={activeExchangeRate}
-                          onChange={(e) => setManualExchangeRate(parseFloat(e.target.value) || 1.0)}
-                          disabled={isCrawling}
-                          className="w-20 h-7 text-xs font-mono text-right bg-zinc-950 border-border"
-                        />
-                        {manualExchangeRate !== null && (
-                          <button
-                            type="button"
-                            onClick={() => setManualExchangeRate(null)}
-                            className="text-[10px] text-zinc-400 hover:text-zinc-200 underline"
-                            title="Đặt lại tỷ giá cao nhất mặc định"
+                  <div className="text-[11px] text-zinc-400 space-y-1.5 pt-0.5">
+                    <p className="flex items-start gap-1.5 leading-relaxed">
+                      <Sparkles className="h-3.5 w-3.5 text-amber-400 shrink-0 mt-0.5" />
+                      <span>
+                        {effectiveTargetCurrency === 'ORIGINAL'
+                          ? 'Giữ nguyên giá gốc của từng sản phẩm khi cào và xuất file CSV.'
+                          : `Tự động nhận diện tiền tệ của từng link sản phẩm (GBP, EUR, CAD, AUD...) và quy đổi sang ${effectiveTargetCurrency}.`}
+                      </span>
+                    </p>
+                    {effectiveTargetCurrency !== 'ORIGINAL' && (
+                      <p className="flex items-center gap-1.5 text-[11px] text-emerald-400/90 bg-emerald-950/30 border border-emerald-900/40 rounded px-2 py-1">
+                        <Zap className="h-3 w-3 text-emerald-400 shrink-0" />
+                        <span>
+                          Tỷ giá trực tiếp từ{' '}
+                          <a
+                            href="https://wise.com/us/currency-converter/"
+                            target="_blank"
+                            rel="noreferrer"
+                            className="underline underline-offset-2 hover:text-emerald-300 inline-flex items-center gap-0.5 font-medium"
                           >
-                            Reset
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  )}
+                            Wise (wise.com)
+                            <ExternalLink className="h-2.5 w-2.5 inline" />
+                          </a>
+                          : Tự động cập nhật mỗi lần cào, không fix cứng.
+                        </span>
+                      </p>
+                    )}
+                  </div>
                 </div>
 
                 {/* Advanced Drawer */}
@@ -2377,10 +2388,17 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                           {filteredProducts.slice(0, 150).map((prod) => {
                             const firstImg = prod.images?.[0]?.src;
                             const priceMin = prod.variants?.[0]?.price;
+                            const prodCurrency = prod._sourceCurrency || 'USD';
+                            const prodRate = effectiveTargetCurrency === 'ORIGINAL'
+                              ? 1.0
+                              : (prod._exchangeRate && prod._exchangeRate > 0)
+                                ? prod._exchangeRate
+                                : getHighestExchangeRate(prodCurrency, effectiveTargetCurrency);
+
                             const displayConvertedPrice = formatCurrencyPrice(
                               priceMin || '0',
                               effectiveTargetCurrency,
-                              activeExchangeRate,
+                              prodRate,
                               exportConfig.priceMultiplier
                             );
                             return (
@@ -2425,9 +2443,9 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                                 </TableCell>
                                 <TableCell className="font-mono font-semibold text-xs text-emerald-400">
                                   <div>{priceMin ? displayConvertedPrice : '-'}</div>
-                                  {activeExchangeRate !== 1.0 && priceMin && (
+                                  {effectiveTargetCurrency !== 'ORIGINAL' && prodCurrency !== effectiveTargetCurrency && priceMin && (
                                     <div className="text-[10px] text-zinc-500 font-normal">
-                                      Gốc: {prod._sourceCurrency || effectiveSourceCurrency} {priceMin}
+                                      Gốc: {prodCurrency} {priceMin} (Wise: ×{prodRate})
                                     </div>
                                   )}
                                 </TableCell>

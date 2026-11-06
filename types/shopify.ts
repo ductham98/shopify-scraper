@@ -65,6 +65,7 @@ export interface ShopifyProduct {
   _sourceCurrency?: string;
   _targetCurrency?: string;
   _originalPrice?: string;
+  _exchangeRate?: number;
 }
 
 export interface ShopifyCollection {
