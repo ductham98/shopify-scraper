@@ -43,6 +43,7 @@ import {
   ShopifyCollection,
   ExportConfig,
 } from '../types/shopify';
+import { cn } from '../lib/utils';
 import {
   parseShopifyUrl,
   parseProductUrl,
@@ -74,6 +75,7 @@ import { Input } from '../components/ui/input';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../components/ui/tabs';
 import { Progress } from '../components/ui/progress';
 import { Checkbox } from '../components/ui/checkbox';
+import { Switch } from '../components/ui/switch';
 import {
   Table,
   TableHeader,
@@ -95,7 +97,12 @@ function ScraperApp() {
   const [isAdvancedOpen, setIsAdvancedOpen] = useState(false);
 
   // Target Market & Currency Conversion state
+  const [isAutoConvertPriceEnabled, setIsAutoConvertPriceEnabled] = useState<boolean>(false);
   const [targetMarket, setTargetMarket] = useState<string>('US');
+
+  // Custom Collection override state
+  const [isCustomCollectionEnabled, setIsCustomCollectionEnabled] = useState<boolean>(false);
+  const [customCollectionName, setCustomCollectionName] = useState<string>('');
 
   // Platform detection
   const [detectedPlatform, setDetectedPlatform] = useState<Platform>('unknown');
@@ -181,18 +188,20 @@ function ScraperApp() {
 
   // Determine target currency from targetMarket
   const effectiveTargetCurrency = useMemo(() => {
+    if (!isAutoConvertPriceEnabled) return 'ORIGINAL';
     const market = TARGET_MARKETS.find((m) => m.code === targetMarket);
     return market ? market.currency : 'USD';
-  }, [targetMarket]);
+  }, [isAutoConvertPriceEnabled, targetMarket]);
 
-  // Sync target market & target currency into exportConfig
+  // Sync target market, currency & custom collection into exportConfig
   useEffect(() => {
     setExportConfig((prev) => ({
       ...prev,
-      targetMarket,
+      targetMarket: isAutoConvertPriceEnabled ? targetMarket : 'ORIGINAL',
       targetCurrency: effectiveTargetCurrency,
+      targetCollection: isCustomCollectionEnabled ? customCollectionName.trim() : '',
     }));
-  }, [targetMarket, effectiveTargetCurrency]);
+  }, [isAutoConvertPriceEnabled, targetMarket, effectiveTargetCurrency, isCustomCollectionEnabled, customCollectionName]);
 
   // Detect platform by probing actual endpoints (debounced 600ms)
   useEffect(() => {
@@ -1912,113 +1921,159 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
               </CardHeader>
 
               <CardContent className="p-5 space-y-4">
-                {/* Target Market & Highest Exchange Rate Conversion */}
-                {/* Target Market & Auto Currency Conversion */}
-                <div className="p-3.5 rounded-lg bg-zinc-900/90 border border-border space-y-2.5">
+                {/* Target Market & Auto Currency Conversion with Switch */}
+                <div className="p-3.5 rounded-lg bg-zinc-900/90 border border-border space-y-2.5 transition-all">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-zinc-200 flex items-center gap-1.5">
-                      <Coins className="h-3.5 w-3.5 text-amber-400" />
-                      <span>{t('settings.market.label')}</span>
-                    </span>
-                    <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-amber-950/60 border border-amber-800/60 text-amber-300">
-                      {effectiveTargetCurrency !== 'ORIGINAL' ? `Đích: ${effectiveTargetCurrency}` : 'Giữ nguyên gốc'}
-                    </span>
-                  </div>
-
-                  <div className="space-y-1">
-                    <select
-                      value={targetMarket}
-                      onChange={(e) => setTargetMarket(e.target.value)}
-                      disabled={isCrawling}
-                      className="w-full h-9 rounded-md border border-border bg-zinc-950 px-3 text-xs text-zinc-100 font-medium focus:outline-none focus:ring-1 focus:ring-zinc-400 cursor-pointer"
-                    >
-                      {TARGET_MARKETS.map((m) => (
-                        <option key={m.code} value={m.code}>
-                          {m.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="text-[11px] text-zinc-400 space-y-1.5 pt-0.5">
-                    <p className="flex items-start gap-1.5 leading-relaxed">
-                      <Sparkles className="h-3.5 w-3.5 text-amber-400 shrink-0 mt-0.5" />
-                      <span>
-                        {effectiveTargetCurrency === 'ORIGINAL'
-                          ? 'Giữ nguyên giá gốc của từng sản phẩm khi cào và xuất file CSV.'
-                          : `Tự động nhận diện tiền tệ của từng link sản phẩm (GBP, EUR, CAD, AUD...) và quy đổi sang ${effectiveTargetCurrency}.`}
-                      </span>
-                    </p>
-                    {effectiveTargetCurrency !== 'ORIGINAL' && (
-                      <p className="flex items-center gap-1.5 text-[11px] text-emerald-400/90 bg-emerald-950/30 border border-emerald-900/40 rounded px-2 py-1">
-                        <Zap className="h-3 w-3 text-emerald-400 shrink-0" />
-                        <span>
-                          Tỷ giá trực tiếp từ{' '}
-                          <a
-                            href="https://wise.com/us/currency-converter/"
-                            target="_blank"
-                            rel="noreferrer"
-                            className="underline underline-offset-2 hover:text-emerald-300 inline-flex items-center gap-0.5 font-medium"
-                          >
-                            Wise (wise.com)
-                            <ExternalLink className="h-2.5 w-2.5 inline" />
-                          </a>
-                          : Tự động cập nhật mỗi lần cào, không fix cứng.
+                    <div className="flex items-center gap-2">
+                      <Coins className="h-4 w-4 text-amber-400 shrink-0" />
+                      <div>
+                        <span className="font-semibold text-zinc-200">
+                          {t('settings.market.switch_label')}
                         </span>
-                      </p>
-                    )}
+                        <div className="text-[11px] text-zinc-400">
+                          {isAutoConvertPriceEnabled
+                            ? (effectiveTargetCurrency !== 'ORIGINAL' ? `Chuyển sang: ${effectiveTargetCurrency} (Wise Live)` : 'Giữ nguyên gốc')
+                            : t('settings.market.disabled_hint')}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className={cn(
+                        "text-[10px] font-mono px-2 py-0.5 rounded border transition-colors",
+                        isAutoConvertPriceEnabled
+                          ? "bg-amber-950/70 border-amber-800/80 text-amber-300"
+                          : "bg-zinc-800/60 border-zinc-700/60 text-zinc-400"
+                      )}>
+                        {isAutoConvertPriceEnabled ? `BẬT (${effectiveTargetCurrency})` : 'TẮT'}
+                      </span>
+                      <Switch
+                        checked={isAutoConvertPriceEnabled}
+                        onCheckedChange={setIsAutoConvertPriceEnabled}
+                        disabled={isCrawling}
+                        aria-label={t('settings.market.switch_label')}
+                      />
+                    </div>
                   </div>
+
+                  {isAutoConvertPriceEnabled && (
+                    <div className="pt-2 border-t border-border/60 space-y-2.5 animate-in fade-in-50 duration-200">
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-medium text-zinc-300">
+                          {t('settings.market.label')}:
+                        </label>
+                        <select
+                          value={targetMarket}
+                          onChange={(e) => setTargetMarket(e.target.value)}
+                          disabled={isCrawling}
+                          className="w-full h-9 rounded-md border border-border bg-zinc-950 px-3 text-xs text-zinc-100 font-medium focus:outline-none focus:ring-1 focus:ring-zinc-400 cursor-pointer"
+                        >
+                          {TARGET_MARKETS.map((m) => (
+                            <option key={m.code} value={m.code}>
+                              {m.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="text-[11px] text-zinc-400 space-y-1.5 pt-0.5">
+                        <p className="flex items-start gap-1.5 leading-relaxed">
+                          <Sparkles className="h-3.5 w-3.5 text-amber-400 shrink-0 mt-0.5" />
+                          <span>
+                            {effectiveTargetCurrency === 'ORIGINAL'
+                              ? 'Giữ nguyên giá gốc của từng sản phẩm khi cào và xuất file CSV.'
+                              : `Tự động nhận diện tiền tệ của từng link sản phẩm (GBP, EUR, CAD, AUD...) và quy đổi sang ${effectiveTargetCurrency}.`}
+                          </span>
+                        </p>
+                        {effectiveTargetCurrency !== 'ORIGINAL' && (
+                          <p className="flex items-center gap-1.5 text-[11px] text-emerald-400/90 bg-emerald-950/30 border border-emerald-900/40 rounded px-2 py-1">
+                            <Zap className="h-3 w-3 text-emerald-400 shrink-0" />
+                            <span>
+                              Tỷ giá trực tiếp từ{' '}
+                              <a
+                                href="https://wise.com/us/currency-converter/"
+                                target="_blank"
+                                rel="noreferrer"
+                                className="underline underline-offset-2 hover:text-emerald-300 inline-flex items-center gap-0.5 font-medium"
+                              >
+                                Wise (wise.com)
+                                <ExternalLink className="h-2.5 w-2.5 inline" />
+                              </a>
+                              : Tự động cập nhật mỗi lần cào, không fix cứng.
+                            </span>
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
-                {/* Custom Collection Option */}
-                <div className="p-3.5 rounded-lg bg-zinc-900/90 border border-border space-y-2">
+                {/* Custom Collection Option with Switch */}
+                <div className="p-3.5 rounded-lg bg-zinc-900/90 border border-border space-y-2.5 transition-all">
                   <div className="flex items-center justify-between text-xs">
-                    <label htmlFor="custom-collection-input" className="font-semibold text-zinc-200 flex items-center gap-1.5 cursor-pointer">
-                      <FolderPlus className="h-3.5 w-3.5 text-indigo-400" />
-                      <span>{t('settings.custom_collection.label')}</span>
-                    </label>
-                    {exportConfig.targetCollection?.trim() ? (
-                      <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-indigo-950/70 border border-indigo-800/70 text-indigo-300">
-                        {exportConfig.targetCollection.trim()}
+                    <div className="flex items-center gap-2">
+                      <FolderPlus className="h-4 w-4 text-indigo-400 shrink-0" />
+                      <div>
+                        <span className="font-semibold text-zinc-200">
+                          {t('settings.custom_collection.switch_label')}
+                        </span>
+                        <div className="text-[11px] text-zinc-400">
+                          {isCustomCollectionEnabled
+                            ? (customCollectionName.trim() ? `Gán: "${customCollectionName.trim()}"` : 'Đang bật (chưa nhập tên)')
+                            : t('settings.custom_collection.disabled_hint')}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className={cn(
+                        "text-[10px] font-mono px-2 py-0.5 rounded border transition-colors",
+                        isCustomCollectionEnabled
+                          ? "bg-indigo-950/70 border-indigo-800/80 text-indigo-300"
+                          : "bg-zinc-800/60 border-zinc-700/60 text-zinc-400"
+                      )}>
+                        {isCustomCollectionEnabled ? 'BẬT' : 'TẮT'}
                       </span>
-                    ) : (
-                      <span className="text-[11px] text-zinc-500 italic">
-                        {t('settings.custom_collection.skipped')}
-                      </span>
-                    )}
+                      <Switch
+                        checked={isCustomCollectionEnabled}
+                        onCheckedChange={setIsCustomCollectionEnabled}
+                        disabled={isCrawling}
+                        aria-label={t('settings.custom_collection.switch_label')}
+                      />
+                    </div>
                   </div>
 
-                  <div className="relative">
-                    <Input
-                      id="custom-collection-input"
-                      type="text"
-                      placeholder={t('settings.custom_collection.placeholder')}
-                      value={exportConfig.targetCollection || ''}
-                      onChange={(e) =>
-                        setExportConfig({ ...exportConfig, targetCollection: e.target.value })
-                      }
-                      className="h-9 text-xs bg-zinc-950 border-border text-zinc-100 placeholder:text-zinc-500 focus:ring-1 focus:ring-zinc-400 pr-8"
-                    />
-                    {exportConfig.targetCollection?.trim() && (
-                      <button
-                        type="button"
-                        onClick={() => setExportConfig({ ...exportConfig, targetCollection: '' })}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-zinc-400 hover:text-zinc-200 px-1 py-0.5"
-                        title="Xóa để bỏ qua"
-                      >
-                        ✕
-                      </button>
-                    )}
-                  </div>
+                  {isCustomCollectionEnabled && (
+                    <div className="pt-2 border-t border-border/60 space-y-2 animate-in fade-in-50 duration-200">
+                      <div className="relative">
+                        <Input
+                          id="custom-collection-input"
+                          type="text"
+                          placeholder={t('settings.custom_collection.placeholder')}
+                          value={customCollectionName}
+                          onChange={(e) => setCustomCollectionName(e.target.value)}
+                          className="h-9 text-xs bg-zinc-950 border-border text-zinc-100 placeholder:text-zinc-500 focus:ring-1 focus:ring-zinc-400 pr-8"
+                        />
+                        {customCollectionName.trim() && (
+                          <button
+                            type="button"
+                            onClick={() => setCustomCollectionName('')}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-zinc-400 hover:text-zinc-200 px-1 py-0.5"
+                            title="Xóa để bỏ qua"
+                          >
+                            ✕
+                          </button>
+                        )}
+                      </div>
 
-                  <p className="text-[11px] text-zinc-400 flex items-start gap-1.5 leading-relaxed pt-0.5">
-                    <Layers className="h-3.5 w-3.5 text-indigo-400 shrink-0 mt-0.5" />
-                    <span>
-                      {exportConfig.targetCollection?.trim()
-                        ? `Toàn bộ sản phẩm trong file CSV tải về sẽ được tự động gán vào bộ sưu tập "${exportConfig.targetCollection.trim()}".`
-                        : t('settings.custom_collection.hint')}
-                    </span>
-                  </p>
+                      <p className="text-[11px] text-zinc-400 flex items-start gap-1.5 leading-relaxed pt-0.5">
+                        <Layers className="h-3.5 w-3.5 text-indigo-400 shrink-0 mt-0.5" />
+                        <span>
+                          {customCollectionName.trim()
+                            ? `Toàn bộ sản phẩm trong file CSV tải về sẽ được tự động gán vào bộ sưu tập "${customCollectionName.trim()}".`
+                            : t('settings.custom_collection.hint')}
+                        </span>
+                      </p>
+                    </div>
+                  )}
                 </div>
 
                 {/* Advanced Drawer */}
