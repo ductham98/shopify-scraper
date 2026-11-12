@@ -120,3 +120,9 @@ export interface CrawlStats {
   startTime: number;
   endTime?: number;
 }
+
+export interface FailedUrlItem {
+  index: number;
+  url: string;
+  reason: string;
+}

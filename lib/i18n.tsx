@@ -108,6 +108,10 @@ const translations: Record<Language, Translations> = {
     'button.start_shopify_custom': 'Start Crawling {count} Collections',
     'button.start_urls_count': 'Start Crawling {count} Products from Links',
     'button.start_urls_empty': 'Enter at least 1 valid product URL',
+    'urls.failed_alert_title': 'Warning: {count} URLs had errors or were non-Shopify (skipped automatically to finish)',
+    'urls.copy_failed_urls': 'Copy Failed URLs',
+    'urls.copied_failed_urls': 'Copied!',
+    'urls.retry_failed_urls': 'Retry Failed URLs',
     'button.stop_crawl': 'Stop Crawling',
     'button.crawling_status': 'Crawling in progress...',
 
@@ -310,6 +314,10 @@ const translations: Record<Language, Translations> = {
     'button.start_shopify_custom': 'Bắt đầu cào {count} Collection',
     'button.start_urls_count': 'Bắt đầu cào {count} sản phẩm từ danh sách link',
     'button.start_urls_empty': 'Vui lòng nhập ít nhất 1 link hợp lệ',
+    'urls.failed_alert_title': 'Cảnh báo: Có {count} URL bị lỗi / không thuộc Shopify (đã tự động bỏ qua để hoàn tất tiến trình)',
+    'urls.copy_failed_urls': 'Sao chép URL lỗi',
+    'urls.copied_failed_urls': 'Đã sao chép!',
+    'urls.retry_failed_urls': 'Thử cào lại URL lỗi',
     'button.stop_crawl': 'Dừng tiến trình cào',
     'button.crawling_status': 'Đang cào dữ liệu...',
 

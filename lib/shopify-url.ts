@@ -97,6 +97,44 @@ export interface ParsedProductUrl {
   handle?: string;
   collectionHandle?: string;
   isShopifyPattern: boolean;
+  isUnsupportedPlatform?: boolean;
+  unsupportedPlatformName?: string;
+}
+
+const UNSUPPORTED_MARKETPLACES: [RegExp, string][] = [
+  [/shopee\./i, 'Shopee'],
+  [/lazada\./i, 'Lazada'],
+  [/tiki\.vn/i, 'Tiki'],
+  [/sendo\.vn/i, 'Sendo'],
+  [/amazon\./i, 'Amazon'],
+  [/aliexpress\./i, 'AliExpress'],
+  [/alibaba\./i, 'Alibaba'],
+  [/taobao\./i, 'Taobao'],
+  [/tmall\./i, 'Tmall'],
+  [/1688\.com/i, '1688'],
+  [/ebay\./i, 'eBay'],
+  [/walmart\./i, 'Walmart'],
+  [/target\.com/i, 'Target'],
+  [/etsy\.com/i, 'Etsy'],
+  [/shein\.com/i, 'Shein'],
+  [/temu\.com/i, 'Temu'],
+  [/tiktok\.com/i, 'TikTok'],
+  [/facebook\.com|fb\.watch/i, 'Facebook'],
+  [/instagram\.com/i, 'Instagram'],
+  [/youtube\.com|youtu\.be/i, 'YouTube'],
+  [/pinterest\./i, 'Pinterest'],
+  [/twitter\.com|x\.com/i, 'Twitter / X'],
+  [/reddit\.com/i, 'Reddit'],
+  [/google\./i, 'Google'],
+];
+
+export function checkUnsupportedPlatform(hostname: string): { isUnsupported: boolean; name?: string } {
+  for (const [pattern, name] of UNSUPPORTED_MARKETPLACES) {
+    if (pattern.test(hostname)) {
+      return { isUnsupported: true, name };
+    }
+  }
+  return { isUnsupported: false };
 }
 
 /**
@@ -133,6 +171,7 @@ export function parseProductUrl(input: string): ParsedProductUrl {
 
     const baseUrl = `${urlObj.protocol}//${urlObj.host}`;
     const pathname = urlObj.pathname;
+    const unsupportedCheck = checkUnsupportedPlatform(urlObj.hostname);
 
     const productMatch = pathname.match(/\/products\/([^/?#]+)/i);
     const collectionMatch = pathname.match(/\/collections\/([^/?#]+)\/products\//i);
@@ -150,6 +189,8 @@ export function parseProductUrl(input: string): ParsedProductUrl {
         handle,
         collectionHandle: collectionMatch && collectionMatch[1] ? decodeURIComponent(collectionMatch[1]).toLowerCase() : undefined,
         isShopifyPattern: true,
+        isUnsupportedPlatform: unsupportedCheck.isUnsupported,
+        unsupportedPlatformName: unsupportedCheck.name,
       };
     }
 
@@ -159,6 +200,8 @@ export function parseProductUrl(input: string): ParsedProductUrl {
       normalizedUrl: normalized,
       baseUrl,
       isShopifyPattern: false,
+      isUnsupportedPlatform: unsupportedCheck.isUnsupported,
+      unsupportedPlatformName: unsupportedCheck.name,
     };
   } catch {
     return {

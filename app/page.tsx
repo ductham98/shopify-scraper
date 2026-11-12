@@ -36,12 +36,15 @@ import {
   Coins,
   ArrowRightLeft,
   FolderPlus,
+  AlertTriangle,
+  AlertCircle,
 } from 'lucide-react';
 import JSZip from 'jszip';
 import {
   ShopifyProduct,
   ShopifyCollection,
   ExportConfig,
+  FailedUrlItem,
 } from '../types/shopify';
 import { cn } from '../lib/utils';
 import {
@@ -149,6 +152,10 @@ function ScraperApp() {
   const [products, setProducts] = useState<ShopifyProduct[]>([]);
   const [collections, setCollections] = useState<ShopifyCollection[]>([]);
   const [activeTab, setActiveTab] = useState<string>('products');
+
+  // Failed URLs tracking for batch crawling
+  const [failedUrls, setFailedUrls] = useState<FailedUrlItem[]>([]);
+  const [isCopiedFailedUrls, setIsCopiedFailedUrls] = useState<boolean>(false);
 
   // Preview Filter
   const [searchQuery, setSearchQuery] = useState('');
@@ -1015,6 +1022,7 @@ function ScraperApp() {
     setIsCrawling(true);
     isStopRequested.current = false;
     setProducts([]);
+    setFailedUrls([]);
     setLogs([]);
     setCurrentPage(0);
     setCurrentCollectionProgress('');
@@ -1023,6 +1031,21 @@ function ScraperApp() {
     const totalToCrawl = typeof maxProductsLimit === 'number'
       ? Math.min(maxProductsLimit, parsedUrlsData.valid.length)
       : parsedUrlsData.valid.length;
+
+    const failedUrlsList: FailedUrlItem[] = [];
+
+    // Check if user entered invalid URL lines and track them immediately
+    if (parsedUrlsData.invalid.length > 0) {
+      addLog(`[Cảnh báo] Bỏ qua ${parsedUrlsData.invalid.length} dòng không phải URL hợp lệ.`);
+      parsedUrlsData.invalid.forEach((inv, invIdx) => {
+        failedUrlsList.push({
+          index: totalToCrawl + invIdx + 1,
+          url: inv,
+          reason: 'Định dạng URL không hợp lệ (thiếu http/https hoặc tên miền)',
+        });
+      });
+      setFailedUrls([...failedUrlsList]);
+    }
 
     addLog(`Bắt đầu cào ${totalToCrawl} sản phẩm từ danh sách link...`);
     if (effectiveTargetCurrency !== 'ORIGINAL') {
@@ -1042,6 +1065,22 @@ function ScraperApp() {
       setProgressStatus(`Đang tải sản phẩm ${currentIdx}/${totalToCrawl}...`);
       setCurrentCollectionProgress(`${currentIdx}/${totalToCrawl}`);
 
+      // 0. Fast-skip unsupported non-Shopify marketplaces or platforms (Shopee, Lazada, Amazon, TikTok, etc.)
+      if (item.isUnsupportedPlatform) {
+        const reasonText = `Không thuộc nền tảng Shopify (Link ${item.unsupportedPlatformName || 'bên thứ ba'} - sàn TMĐT / mạng xã hội không hỗ trợ)`;
+        failedUrlsList.push({
+          index: currentIdx,
+          url: item.normalizedUrl,
+          reason: reasonText,
+        });
+        setFailedUrls([...failedUrlsList]);
+        addLog(`⚠️ [Bỏ qua ${currentIdx}/${totalToCrawl}] ${item.normalizedUrl} — ${reasonText}`);
+        errorCount++;
+        continue;
+      }
+
+      let failureReason = '';
+
       try {
         let product: ShopifyProduct | null = null;
         let detectedCurrency = 'USD';
@@ -1051,48 +1090,102 @@ function ScraperApp() {
         if (urlCurrency !== 'USD') {
           detectedCurrency = urlCurrency;
         } else if (item.isShopifyPattern) {
-          // Probe Shopify store currency if available
-          const probed = await probeStoreCurrency(item.baseUrl);
-          if (probed) detectedCurrency = probed;
+          try {
+            const probed = await probeStoreCurrency(item.baseUrl);
+            if (probed) detectedCurrency = probed;
+          } catch {
+            // Non-blocking probe
+          }
         }
 
-        // 1. Try Shopify public JSON endpoint if it looks like Shopify (/products/<handle>)
-        if (item.isShopifyPattern && item.handle) {
+        // 1. If not a standard Shopify product URL (/products/<handle>), attempt fast HTML/JSON-LD probe
+        if (!item.isShopifyPattern || !item.handle) {
+          try {
+            const bcRes = await fetch(`/api/bigcommerce/proxy?url=${encodeURIComponent(item.normalizedUrl)}`, {
+              signal: AbortSignal.timeout(4000),
+            });
+            if (bcRes.ok) {
+              const bcData = await bcRes.json();
+              if (bcData.product) {
+                product = bcData.product as ShopifyProduct;
+                if (bcData.product._currency) {
+                  detectedCurrency = bcData.product._currency;
+                }
+              }
+            }
+          } catch {
+            // Non-blocking
+          }
+
+          if (!product) {
+            const reasonText = 'Không thuộc nền tảng Shopify (URL không có cấu trúc /products/{handle})';
+            failedUrlsList.push({
+              index: currentIdx,
+              url: item.normalizedUrl,
+              reason: reasonText,
+            });
+            setFailedUrls([...failedUrlsList]);
+            addLog(`⚠️ [Bỏ qua ${currentIdx}/${totalToCrawl}] ${item.normalizedUrl} — ${reasonText}`);
+            errorCount++;
+            continue;
+          }
+        }
+
+        // 2. Standard Shopify product URL: try Shopify public JSON endpoint (/products/<handle>.json)
+        if (item.isShopifyPattern && item.handle && !product) {
           const shopifyJsonUrl = `${item.baseUrl}/products/${item.handle}.json`;
           try {
-            const res = await fetch(`/api/shopify/proxy?url=${encodeURIComponent(shopifyJsonUrl)}`);
-            const data = await res.json();
-            if (res.ok && data.product) {
-              product = data.product as ShopifyProduct;
+            const res = await fetch(`/api/shopify/proxy?url=${encodeURIComponent(shopifyJsonUrl)}`, {
+              signal: AbortSignal.timeout(6000),
+            });
+            if (res.ok) {
+              const data = await res.json();
+              if (data.product) {
+                product = data.product as ShopifyProduct;
+              }
+            } else if (res.status === 404) {
+              failureReason = 'Không tìm thấy sản phẩm trên Shopify (HTTP 404 Not Found - Có thể không thuộc Shopify hoặc đã bị xóa)';
+            } else if (res.status === 403) {
+              failureReason = 'Bị chặn bởi bảo vệ store (HTTP 403 Forbidden / Cloudflare)';
+            } else if (res.status === 400) {
+              failureReason = 'Trang web không hỗ trợ Shopify JSON API (Store không thuộc Shopify hoặc đã ẩn API)';
+            } else {
+              failureReason = `Lỗi từ store (Mã phản hồi HTTP ${res.status})`;
             }
-          } catch {
-            // Fallback to HTML/JSON-LD proxy
+          } catch (fetchErr) {
+            failureReason = `Không thể kết nối đến Shopify store (${fetchErr instanceof Error ? fetchErr.message : String(fetchErr)})`;
           }
         }
 
-        // 2. Fallback to BigCommerce / HTML JSON-LD proxy
+        // 3. Fallback to HTML JSON-LD proxy if Shopify endpoint failed
         if (!product) {
           try {
-            const bcRes = await fetch(`/api/bigcommerce/proxy?url=${encodeURIComponent(item.normalizedUrl)}`);
-            const bcData = await bcRes.json();
-            if (bcRes.ok && bcData.product) {
-              product = bcData.product as ShopifyProduct;
-              if (bcData.product._currency) {
-                detectedCurrency = bcData.product._currency;
+            const bcRes = await fetch(`/api/bigcommerce/proxy?url=${encodeURIComponent(item.normalizedUrl)}`, {
+              signal: AbortSignal.timeout(4000),
+            });
+            if (bcRes.ok) {
+              const bcData = await bcRes.json();
+              if (bcData.product) {
+                product = bcData.product as ShopifyProduct;
+                if (bcData.product._currency) {
+                  detectedCurrency = bcData.product._currency;
+                }
               }
-            } else if (bcRes.status === 429 || bcData.rateLimited) {
-              addLog(`[Link ${currentIdx}] Bị Rate Limit (429). Đang chờ 3.5 giây...`);
-              await sleep(3500);
-              i--; // Retry this URL
-              continue;
             }
           } catch {
-            // Ignore error
+            // Ignore fallback error
           }
         }
 
         if (!product) {
-          addLog(`✗ [${currentIdx}/${totalToCrawl}] Không thể tải dữ liệu từ: ${item.normalizedUrl}`);
+          const reasonText = failureReason || 'Không thuộc nền tảng Shopify hoặc không tìm thấy dữ liệu sản phẩm';
+          failedUrlsList.push({
+            index: currentIdx,
+            url: item.normalizedUrl,
+            reason: reasonText,
+          });
+          setFailedUrls([...failedUrlsList]);
+          addLog(`⚠️ [Bỏ qua lỗi ${currentIdx}/${totalToCrawl}] ${item.normalizedUrl} — ${reasonText}`);
           errorCount++;
           continue;
         }
@@ -1184,7 +1277,13 @@ function ScraperApp() {
 
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        addLog(`✗ [${currentIdx}/${totalToCrawl}] Lỗi: ${msg}`);
+        failedUrlsList.push({
+          index: currentIdx,
+          url: item.normalizedUrl,
+          reason: `Lỗi xử lý: ${msg}`,
+        });
+        setFailedUrls([...failedUrlsList]);
+        addLog(`⚠️ [Bỏ qua lỗi ${currentIdx}/${totalToCrawl}] ${item.normalizedUrl} — Lỗi: ${msg}`);
         errorCount++;
       }
 
@@ -1195,13 +1294,35 @@ function ScraperApp() {
 
     const finalList = Array.from(loadedProductsMap.values());
     if (isStopRequested.current) {
-      addLog(`Đã dừng cào. Đã lấy được: ${finalList.length} sản phẩm.`);
-      setProgressStatus('Đã dừng.');
+      addLog(`Đã dừng cào. Đã lấy được: ${finalList.length} sản phẩm (${failedUrlsList.length} lỗi).`);
+      setProgressStatus(`Đã dừng. Thành công: ${finalList.length}, Lỗi: ${failedUrlsList.length}`);
     } else {
-      addLog(`✓ Hoàn tất! Cào thành công ${finalList.length} sản phẩm (${errorCount} lỗi).`);
-      setProgressStatus(`Hoàn thành! ${finalList.length} sản phẩm.`);
+      if (failedUrlsList.length > 0) {
+        addLog(`⚠️ HOÀN TẤT CÀO! Cào thành công ${finalList.length} sản phẩm | BỎ QUA ${failedUrlsList.length} URL BỊ LỖI.`);
+        addLog(`Danh sách URL lỗi: ${failedUrlsList.map((f) => `#${f.index} (${f.url}): ${f.reason}`).join(' | ')}`);
+        setProgressStatus(`Hoàn tất! ${finalList.length} thành công, ${failedUrlsList.length} lỗi (đã ghi vào cảnh báo lỗi).`);
+      } else {
+        addLog(`✓ Hoàn tất! Cào thành công toàn bộ ${finalList.length}/${totalToCrawl} sản phẩm không có lỗi.`);
+        setProgressStatus(`Hoàn thành! ${finalList.length} sản phẩm.`);
+      }
     }
     setIsCrawling(false);
+  };
+
+  const handleCopyFailedUrls = () => {
+    if (failedUrls.length === 0) return;
+    const text = failedUrls.map((f) => f.url).join('\n');
+    navigator.clipboard.writeText(text);
+    setIsCopiedFailedUrls(true);
+    setTimeout(() => setIsCopiedFailedUrls(false), 2000);
+  };
+
+  const handleLoadFailedUrlsToInput = () => {
+    if (failedUrls.length === 0) return;
+    const text = failedUrls.map((f) => f.url).join('\n');
+    setProductUrlsText(text);
+    setInputMode('urls');
+    addLog(`Đã tải lại ${failedUrls.length} URL lỗi vào ô nhập liệu để sẵn sàng cào lại.`);
   };
 
   const downloadBlob = (blob: Blob, filename: string) => {
@@ -2263,6 +2384,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                       size="sm"
                       onClick={() => {
                         setProducts([]);
+                        setFailedUrls([]);
                         setLogs([]);
                         setProgressStatus('');
                         setCurrentCollectionProgress('');
@@ -2425,6 +2547,77 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
               </Card>
             </section>
 
+            {/* Failed URLs Warning Alert Box */}
+            {failedUrls.length > 0 && (
+              <Card className="border-amber-600/50 bg-amber-950/20 shadow-sm rounded-xl overflow-hidden animate-in fade-in-50 duration-200">
+                <div className="p-3.5 border-b border-amber-800/40 flex items-center justify-between flex-wrap gap-2 bg-amber-950/40">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
+                    <span className="text-xs font-semibold text-amber-200">
+                      {t('urls.failed_alert_title', { count: failedUrls.length })}
+                    </span>
+                    <Badge variant="outline" className="text-[10px] font-mono py-0 px-1.5 border-amber-700/60 text-amber-300 bg-amber-900/50">
+                      {failedUrls.length} lỗi
+                    </Badge>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={handleCopyFailedUrls}
+                      className="h-7 text-[11px] border-amber-700/60 text-amber-200 hover:bg-amber-900/40 gap-1.5"
+                    >
+                      {isCopiedFailedUrls ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                      <span>{isCopiedFailedUrls ? 'Đã sao chép' : 'Sao chép URL lỗi'}</span>
+                    </Button>
+
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={handleLoadFailedUrlsToInput}
+                      className="h-7 text-[11px] text-amber-300 hover:text-amber-100 hover:bg-amber-900/40 gap-1"
+                      title="Dán lại danh sách URL lỗi vào ô nhập liệu để thử lại"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      <span>Thử cào lại URL lỗi</span>
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="max-h-52 overflow-y-auto divide-y divide-amber-900/30 p-2 text-xs">
+                  {failedUrls.map((item, idx) => (
+                    <div key={idx} className="p-2 flex items-start justify-between gap-3 hover:bg-amber-900/20 rounded transition-colors">
+                      <div className="flex items-start gap-2 min-w-0">
+                        <span className="font-mono text-[11px] text-amber-500 font-bold shrink-0 mt-0.5">
+                          #{item.index}
+                        </span>
+                        <div className="min-w-0">
+                          <a
+                            href={item.url.startsWith('http') ? item.url : `https://${item.url}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="font-mono text-[11px] text-zinc-300 hover:text-amber-300 truncate block underline underline-offset-2"
+                            title={item.url}
+                          >
+                            {item.url}
+                          </a>
+                          <span className="text-[10px] text-amber-400/90 block mt-0.5">
+                            Lý do: {item.reason}
+                          </span>
+                        </div>
+                      </div>
+                      <span className="shrink-0 text-[10px] font-medium px-2 py-0.5 rounded bg-red-950/70 border border-red-800/60 text-red-300">
+                        Đã bỏ qua
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            )}
+
             {/* Data Workspace Tabs */}
             <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full space-y-3">
               <TabsList className="w-full justify-start h-10 bg-card border border-border p-1 overflow-x-auto rounded-lg">
@@ -2439,6 +2632,11 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                 <TabsTrigger value="logs" className="text-xs font-medium gap-1.5 data-[state=active]:bg-zinc-800 data-[state=active]:text-zinc-100">
                   <FileText className="h-3.5 w-3.5" />
                   <span>{t('tab.logs', { count: logs.length })}</span>
+                  {failedUrls.length > 0 && (
+                    <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-amber-950/80 text-amber-400 border border-amber-800/80">
+                      {failedUrls.length} lỗi
+                    </span>
+                  )}
                 </TabsTrigger>
                 <TabsTrigger value="guide" className="text-xs font-medium gap-1.5 data-[state=active]:bg-zinc-800 data-[state=active]:text-zinc-100">
                   <HelpCircle className="h-3.5 w-3.5 text-emerald-400" />
