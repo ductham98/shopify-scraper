@@ -1267,7 +1267,8 @@ function ScraperApp() {
           rawOrigPrice,
           effectiveTargetCurrency,
           productRate,
-          exportConfig.priceMultiplier
+          exportConfig.priceMultiplier,
+          detectedCurrency
         );
 
         const rateNotice = (effectiveTargetCurrency !== 'ORIGINAL' && detectedCurrency !== effectiveTargetCurrency)
@@ -2701,7 +2702,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                             <TableHead className="text-xs font-semibold text-zinc-400">{t('table.col_vendor')}</TableHead>
                             <TableHead className="text-xs font-semibold text-zinc-400">{t('table.col_variants')}</TableHead>
                             <TableHead className="text-xs font-semibold text-zinc-400">
-                              {t('table.col_price')} {effectiveTargetCurrency !== 'ORIGINAL' ? `(${effectiveTargetCurrency})` : ''}
+                              {t('table.col_price')} {effectiveTargetCurrency !== 'ORIGINAL' ? `(${effectiveTargetCurrency})` : '(Gốc)'}
                             </TableHead>
                             <TableHead className="text-xs font-semibold text-zinc-400">{t('table.col_tags')}</TableHead>
                           </TableRow>
@@ -2721,7 +2722,8 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                               priceMin || '0',
                               effectiveTargetCurrency,
                               prodRate,
-                              exportConfig.priceMultiplier
+                              exportConfig.priceMultiplier,
+                              prodCurrency
                             );
                             return (
                               <TableRow key={prod.id || prod.handle} className="hover:bg-zinc-800/30 border-b border-border/50">

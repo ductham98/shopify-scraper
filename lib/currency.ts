@@ -295,13 +295,45 @@ export async function probeStoreCurrency(baseUrl: string): Promise<string> {
 }
 
 /**
- * Formats a numeric price into a currency string with appropriate symbol.
+ * Maps standard currency code to symbol.
+ */
+export function getCurrencySymbol(currency: string): string {
+  const code = (currency || 'USD').toUpperCase();
+  const map: Record<string, string> = {
+    USD: '$',
+    GBP: '£',
+    EUR: '€',
+    CAD: 'CA$',
+    AUD: 'A$',
+    VND: '₫',
+    JPY: '¥',
+    NZD: 'NZ$',
+    SGD: 'S$',
+    HKD: 'HK$',
+    CHF: 'CHF',
+    SEK: 'kr',
+    NOK: 'kr',
+    DKK: 'kr',
+    PLN: 'zł',
+    INR: '₹',
+    THB: '฿',
+    PHP: '₱',
+    MYR: 'RM',
+    IDR: 'Rp',
+  };
+  return map[code] || '';
+}
+
+/**
+ * Formats a numeric price into a currency string with appropriate symbol and currency unit.
+ * When targetCurrency is 'ORIGINAL', automatically displays the product's original source currency.
  */
 export function formatCurrencyPrice(
   rawPrice: string | number,
   targetCurrency: string,
   exchangeRate: number = 1.0,
-  multiplier: number = 1.0
+  multiplier: number = 1.0,
+  sourceCurrency?: string
 ): string {
   const num = typeof rawPrice === 'number' ? rawPrice : parseFloat(rawPrice);
   if (isNaN(num)) return String(rawPrice || '-');
@@ -310,16 +342,23 @@ export function formatCurrencyPrice(
   const mult = multiplier > 0 ? multiplier : 1.0;
   const finalVal = num * rate * mult;
 
-  const market = TARGET_MARKETS.find((m) => m.currency === targetCurrency);
-  const symbol = market?.symbol || (targetCurrency === 'USD' ? '$' : targetCurrency === 'GBP' ? '£' : '');
+  // Determine active currency code:
+  // If targetCurrency is 'ORIGINAL' or empty, use the product's detected sourceCurrency.
+  const isOriginal = !targetCurrency || targetCurrency.toUpperCase() === 'ORIGINAL';
+  const activeCurrency = (isOriginal ? (sourceCurrency || 'USD') : targetCurrency).toUpperCase();
 
-  if (targetCurrency === 'VND') {
+  if (activeCurrency === 'VND') {
     return `${Math.round(finalVal).toLocaleString('vi-VN')} ₫`;
   }
-  if (targetCurrency === 'JPY') {
-    return `¥${Math.round(finalVal).toLocaleString('ja-JP')}`;
+  if (activeCurrency === 'JPY') {
+    return `¥${Math.round(finalVal).toLocaleString('ja-JP')} JPY`;
   }
 
+  const symbol = getCurrencySymbol(activeCurrency);
   const formatted = finalVal.toFixed(2);
-  return symbol ? `${symbol}${formatted}` : `${formatted} ${targetCurrency}`;
+
+  if (symbol) {
+    return `${symbol}${formatted} ${activeCurrency}`;
+  }
+  return `${formatted} ${activeCurrency}`;
 }
