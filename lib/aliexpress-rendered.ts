@@ -1,4 +1,4 @@
-import type { Page, Response } from 'playwright';
+import type { Page, Response } from 'playwright-core';
 import { descriptionHtml, hasDescriptionContent, normalizeAliExpressProduct } from './aliexpress-product';
 
 const titleSelector = 'h1[data-pl="product-title"], h1[class*="title--"], [data-pl="product-title"] h1';
