@@ -1,3 +1,4 @@
+import { getAliExpressProductId, isAliExpressHost } from './aliexpress-url';
 import { ParsedShopifyUrl } from '../types/shopify';
 
 /**
@@ -97,6 +98,8 @@ export interface ParsedProductUrl {
   handle?: string;
   collectionHandle?: string;
   isShopifyPattern: boolean;
+  isAliExpress?: boolean;
+  aliExpressProductId?: string;
   isUnsupportedPlatform?: boolean;
   unsupportedPlatformName?: string;
 }
@@ -107,7 +110,6 @@ const UNSUPPORTED_MARKETPLACES: [RegExp, string][] = [
   [/tiki\.vn/i, 'Tiki'],
   [/sendo\.vn/i, 'Sendo'],
   [/amazon\./i, 'Amazon'],
-  [/aliexpress\./i, 'AliExpress'],
   [/alibaba\./i, 'Alibaba'],
   [/taobao\./i, 'Taobao'],
   [/tmall\./i, 'Tmall'],
@@ -171,6 +173,17 @@ export function parseProductUrl(input: string): ParsedProductUrl {
 
     const baseUrl = `${urlObj.protocol}//${urlObj.host}`;
     const pathname = urlObj.pathname;
+    if (isAliExpressHost(urlObj.hostname)) {
+      return {
+        isValid: true,
+        rawUrl: input,
+        normalizedUrl: normalized,
+        baseUrl,
+        isShopifyPattern: false,
+        isAliExpress: true,
+        aliExpressProductId: getAliExpressProductId(urlObj),
+      };
+    }
     const unsupportedCheck = checkUnsupportedPlatform(urlObj.hostname);
 
     const productMatch = pathname.match(/\/products\/([^/?#]+)/i);
