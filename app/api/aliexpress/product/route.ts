@@ -6,6 +6,12 @@ import { captureAliExpressDescription, readRenderedAliExpressProduct, selectAliE
 import { descriptionHtml, hasDescriptionContent } from '../../../../lib/aliexpress-product';
 import { getAliExpressProductId, isAliExpressHost } from '../../../../lib/aliexpress-url';
 import { fetchAliExpressProductViaApi, hasAliExpressApiCredentials } from '../../../../lib/aliexpress-api';
+import {
+  fetchAliExpressViaRapidApi,
+  fetchAliExpressViaScraperApi,
+  hasRapidApiCredentials,
+  hasScraperApiCredentials,
+} from '../../../../lib/aliexpress-third-party';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -124,16 +130,38 @@ export async function GET(request: NextRequest) {
     ? requestedHost : 'www.aliexpress.com';
   const url = new URL(`https://${host}/item/${id}.html`);
 
-  // Priority 1: Official AliExpress Open Platform API (no anti-bot verify, no end-user account needed, returns USD regular price)
-  if (hasAliExpressApiCredentials()) {
-    try {
-      const apiProduct = await fetchAliExpressProductViaApi(id);
-      if (apiProduct._aliexpress) apiProduct._aliexpress.url = url.href;
-      return NextResponse.json({ product: apiProduct });
-    } catch (apiError) {
-      const msg = apiError instanceof Error ? apiError.message : 'Lỗi kết nối AliExpress Open Platform API.';
-      return NextResponse.json({ error: msg }, { status: 422 });
+  const apiProviders: Array<{ enabled: boolean; name: string; run: () => Promise<Awaited<ReturnType<typeof fetchAliExpressProductViaApi>>> }> = [
+    {
+      enabled: hasAliExpressApiCredentials(),
+      name: 'AliExpress Open Platform API',
+      run: () => fetchAliExpressProductViaApi(id),
+    },
+    {
+      enabled: hasRapidApiCredentials(),
+      name: 'RapidAPI',
+      run: () => fetchAliExpressViaRapidApi(id),
+    },
+    {
+      enabled: hasScraperApiCredentials(),
+      name: 'ScraperAPI',
+      run: () => fetchAliExpressViaScraperApi(id, host),
+    },
+  ];
+
+  const enabledProviders = apiProviders.filter((provider) => provider.enabled);
+  if (enabledProviders.length > 0) {
+    const errors: string[] = [];
+    for (const provider of enabledProviders) {
+      try {
+        const apiProduct = await provider.run();
+        if (apiProduct._aliexpress) apiProduct._aliexpress.url = url.href;
+        return NextResponse.json({ product: apiProduct });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : `Lỗi kết nối ${provider.name}.`;
+        errors.push(msg);
+      }
     }
+    return NextResponse.json({ error: errors.join(' | ') }, { status: 422 });
   }
 
   const raw = await readPage(url, 4500).catch(() => '');
