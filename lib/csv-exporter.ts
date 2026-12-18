@@ -203,19 +203,21 @@ export function generateShopifyProductCsv(products: ShopifyProduct[], config: Ex
 
       // Variant inventory
       const inventoryQty = variant
-        ? (variant.inventory_quantity != null ? String(variant.inventory_quantity) : String(config.defaultInventoryQty))
+        ? (variant.inventory_quantity != null ? String(variant.inventory_quantity) : String(product._aliexpress ? 0 : config.defaultInventoryQty))
         : String(config.defaultInventoryQty);
 
       // Calculate exchange rate for this specific product based on its detected currency
       const productCurrency = product._sourceCurrency || 'USD';
-      const targetCurrency = config.targetCurrency || 'USD';
-      const productExchangeRate = (config.targetMarket === 'ORIGINAL' || targetCurrency === 'ORIGINAL')
+      const targetCurrency = product._aliexpress ? 'USD' : (config.targetCurrency || 'USD');
+      const productExchangeRate = (!product._aliexpress && (config.targetMarket === 'ORIGINAL' || targetCurrency === 'ORIGINAL'))
         ? 1.0
-        : (product._exchangeRate && product._exchangeRate > 0)
-          ? product._exchangeRate
-          : (config.exchangeRate && config.sourceCurrency === productCurrency)
-            ? config.exchangeRate
-            : getHighestExchangeRate(productCurrency, targetCurrency);
+        : (productCurrency === targetCurrency)
+          ? 1.0
+          : (product._exchangeRate && product._exchangeRate > 0)
+            ? product._exchangeRate
+            : (config.exchangeRate && config.sourceCurrency === productCurrency)
+              ? config.exchangeRate
+              : getHighestExchangeRate(productCurrency, targetCurrency);
 
       const price = variant ? calculatePrice(variant.price, config.priceMultiplier, productExchangeRate) : '';
       const comparePrice = variant ? calculatePrice(variant.compare_at_price, config.priceMultiplier, productExchangeRate) : '';
@@ -267,7 +269,7 @@ export function generateShopifyProductCsv(products: ShopifyProduct[], config: Ex
         variantImage, // Variant Image
         variant ? (variant.weight_unit || 'g') : '', // Variant Weight Unit
         '', // Variant Tax Code
-        '', // Cost per item
+        variant ? calculatePrice(variant.cost_per_item, 1, productExchangeRate) : '', // Cost per item
         isFirstRow ? status : '', // Status
       ];
 

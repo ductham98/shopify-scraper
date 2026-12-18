@@ -89,13 +89,20 @@ import {
 } from '../components/ui/table';
 import { LanguageProvider, useTranslation, LanguageSwitcher } from '../lib/i18n';
 
+const ALIEXPRESS_SAMPLE_URL = 'https://vi.aliexpress.com/item/1005013393438304.html';
+
 function ScraperApp() {
   const { t } = useTranslation();
 
   // Input & Configuration state
-  const [inputMode, setInputMode] = useState<'store' | 'urls'>('store');
+  const [inputMode, setInputMode] = useState<'store' | 'urls' | 'aliexpress'>('store');
   const [urlInput, setUrlInput] = useState('');
-  const [productUrlsText, setProductUrlsText] = useState('');
+  const [productUrls, setProductUrls] = useState('');
+  const [aliExpressUrls, setAliExpressUrls] = useState('');
+  const isAliExpressMode = inputMode === 'aliexpress';
+  const isProductLinksMode = inputMode !== 'store';
+  const productUrlsText = isAliExpressMode ? aliExpressUrls : productUrls;
+  const setProductUrlsText = isAliExpressMode ? setAliExpressUrls : setProductUrls;
   const [collectionHandle, setCollectionHandle] = useState<string>('');
   const [isAdvancedOpen, setIsAdvancedOpen] = useState(false);
 
@@ -179,7 +186,7 @@ function ScraperApp() {
 
     for (const line of rawLines) {
       const parsed = parseProductUrl(line);
-      if (parsed.isValid) {
+      if (parsed.isValid && (!isAliExpressMode || parsed.aliExpressProductId)) {
         valid.push(parsed);
       } else {
         invalid.push(line);
@@ -191,7 +198,7 @@ function ScraperApp() {
       valid,
       invalid,
     };
-  }, [productUrlsText]);
+  }, [isAliExpressMode, productUrlsText]);
 
   // Determine target currency from targetMarket
   const effectiveTargetCurrency = useMemo(() => {
@@ -214,7 +221,7 @@ function ScraperApp() {
   useEffect(() => {
     if (detectionTimer.current) clearTimeout(detectionTimer.current);
 
-    if (!urlInput.trim()) {
+    if (isProductLinksMode || !urlInput.trim()) {
       setDetectedPlatform('unknown');
       setIsDetectingPlatform(false);
       return;
@@ -283,10 +290,15 @@ function ScraperApp() {
       if (detectionTimer.current) clearTimeout(detectionTimer.current);
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [urlInput]);
+  }, [isProductLinksMode, urlInput]);
 
   // Sync auto-detected collection handle
   const handleUrlChange = (value: string) => {
+    if (parseProductUrl(value).aliExpressProductId) {
+      setAliExpressUrls(value.trim());
+      setInputMode('aliexpress');
+      return;
+    }
     setUrlInput(value);
     setBcProductUrls([]);
     setBcCategoryUrls([]);
@@ -1003,6 +1015,10 @@ function ScraperApp() {
   };
 
   const handleLoadSampleUrls = () => {
+    if (isAliExpressMode) {
+      setAliExpressUrls(ALIEXPRESS_SAMPLE_URL);
+      return;
+    }
     const samples = [
       'https://allbirds.co.uk/products/mens-tree-runners',
       'https://allbirds.com/products/mens-tree-dasher-2',
@@ -1041,7 +1057,7 @@ function ScraperApp() {
         failedUrlsList.push({
           index: totalToCrawl + invIdx + 1,
           url: inv,
-          reason: 'Định dạng URL không hợp lệ (thiếu http/https hoặc tên miền)',
+          reason: isAliExpressMode ? t('urls.aliexpress_product_link') : 'Định dạng URL không hợp lệ (thiếu http/https hoặc tên miền)',
         });
       });
       setFailedUrls([...failedUrlsList]);
@@ -1086,8 +1102,21 @@ function ScraperApp() {
         let detectedCurrency = 'USD';
 
         // Detect currency from URL pattern (domain, subdomains, path, query param)
-        const urlCurrency = detectCurrencyFromUrl(item.normalizedUrl);
-        if (urlCurrency !== 'USD') {
+        const urlCurrency = item.isAliExpress ? 'USD' : detectCurrencyFromUrl(item.normalizedUrl);
+        if (item.isAliExpress) {
+          if (!item.aliExpressProductId) throw new Error(t('urls.aliexpress_product_link'));
+          const query = new URLSearchParams({
+            id: item.aliExpressProductId,
+            host: new URL(item.baseUrl).hostname,
+          });
+          const response = await fetch(`/api/aliexpress/product?${query}`, {
+            signal: AbortSignal.timeout(85000),
+          });
+          const data = await response.json();
+          if (!response.ok || !data.product) throw new Error(data.error || `AliExpress HTTP ${response.status}`);
+          product = data.product as ShopifyProduct;
+          detectedCurrency = product._sourceCurrency || 'USD';
+        } else if (urlCurrency !== 'USD') {
           detectedCurrency = urlCurrency;
         } else if (item.isShopifyPattern) {
           try {
@@ -1099,7 +1128,7 @@ function ScraperApp() {
         }
 
         // 1. If not a standard Shopify product URL (/products/<handle>), attempt fast HTML/JSON-LD probe
-        if (!item.isShopifyPattern || !item.handle) {
+        if (!product && (!item.isShopifyPattern || !item.handle)) {
           try {
             const bcRes = await fetch(`/api/bigcommerce/proxy?url=${encodeURIComponent(item.normalizedUrl)}`, {
               signal: AbortSignal.timeout(4000),
@@ -1214,18 +1243,19 @@ function ScraperApp() {
         }
 
         // Calculate product-specific live exchange rate from Wise
+        const productTargetCurrency = item.isAliExpress ? 'USD' : effectiveTargetCurrency;
         let productRate = 1.0;
-        if (effectiveTargetCurrency !== 'ORIGINAL') {
-          if (detectedCurrency === effectiveTargetCurrency) {
+        if (productTargetCurrency !== 'ORIGINAL') {
+          if (detectedCurrency === productTargetCurrency) {
             productRate = 1.0;
           } else {
-            const pairKey = `${detectedCurrency}->${effectiveTargetCurrency}`;
+            const pairKey = `${detectedCurrency}->${productTargetCurrency}`;
             if (sessionWiseRates.has(pairKey)) {
               productRate = sessionWiseRates.get(pairKey)!;
             } else {
-              productRate = await fetchLiveWiseRate(detectedCurrency, effectiveTargetCurrency);
+              productRate = await fetchLiveWiseRate(detectedCurrency, productTargetCurrency);
               sessionWiseRates.set(pairKey, productRate);
-              addLog(`⚡ [Tỷ giá Wise] 1 ${detectedCurrency} = ${productRate} ${effectiveTargetCurrency} (wise.com)`);
+              addLog(`⚡ [Tỷ giá Wise] 1 ${detectedCurrency} = ${productRate} ${productTargetCurrency} (wise.com)`);
             }
           }
         }
@@ -1233,7 +1263,7 @@ function ScraperApp() {
         // Save original and converted pricing metadata
         const rawOrigPrice = product.variants?.[0]?.price || '0';
         product._sourceCurrency = detectedCurrency;
-        product._targetCurrency = effectiveTargetCurrency;
+        product._targetCurrency = productTargetCurrency;
         product._originalPrice = rawOrigPrice;
         product._exchangeRate = productRate;
 
@@ -1265,14 +1295,14 @@ function ScraperApp() {
 
         const priceDisplay = formatCurrencyPrice(
           rawOrigPrice,
-          effectiveTargetCurrency,
+          productTargetCurrency,
           productRate,
           exportConfig.priceMultiplier,
           detectedCurrency
         );
 
-        const rateNotice = (effectiveTargetCurrency !== 'ORIGINAL' && detectedCurrency !== effectiveTargetCurrency)
-          ? ` [Wise: 1 ${detectedCurrency} = ${productRate} ${effectiveTargetCurrency}]`
+        const rateNotice = (productTargetCurrency !== 'ORIGINAL' && detectedCurrency !== productTargetCurrency)
+          ? ` [Wise: 1 ${detectedCurrency} = ${productRate} ${productTargetCurrency}]`
           : ` [${detectedCurrency}]`;
         addLog(`✓ [${currentIdx}/${totalToCrawl}] "${product.title.slice(0, 32)}..." — ${priceDisplay}${rateNotice} (${product.variants?.length || 1} biến thể, ${product.images?.length || 0} ảnh)`);
 
@@ -1321,8 +1351,12 @@ function ScraperApp() {
   const handleLoadFailedUrlsToInput = () => {
     if (failedUrls.length === 0) return;
     const text = failedUrls.map((f) => f.url).join('\n');
-    setProductUrlsText(text);
-    setInputMode('urls');
+    if (isAliExpressMode) {
+      setAliExpressUrls(text);
+    } else {
+      setProductUrls(text);
+      setInputMode('urls');
+    }
     addLog(`Đã tải lại ${failedUrls.length} URL lỗi vào ô nhập liệu để sẵn sàng cào lại.`);
   };
 
@@ -1604,23 +1638,23 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                       01
                     </span>
                     <CardTitle className="text-sm font-semibold text-zinc-100">
-                      {t('card1.title')}
+                      {t(isAliExpressMode ? 'mode.aliexpress' : 'card1.title')}
                     </CardTitle>
                   </div>
-                  {parsedUrl.isValid && (
+                  {!isProductLinksMode && parsedUrl.isValid && (
                     <span className="text-[11px] font-mono text-zinc-400 bg-zinc-900 px-2 py-0.5 rounded border border-zinc-800 truncate max-w-[160px]">
                       {new URL(parsedUrl.baseUrl).hostname}
                     </span>
                   )}
                 </div>
                 <CardDescription className="text-xs text-zinc-400 mt-1">
-                  {t('card1.desc')}
+                  {t(isAliExpressMode ? 'input.aliexpress.help' : 'card1.desc')}
                 </CardDescription>
               </CardHeader>
 
               <CardContent className="p-5 space-y-4">
                 {/* Input Mode Selector */}
-                <div className="grid grid-cols-2 gap-1.5 bg-zinc-950 p-1 rounded-md border border-zinc-800">
+                <div className="grid grid-cols-3 gap-1.5 bg-zinc-950 p-1 rounded-md border border-zinc-800">
                   <button
                     type="button"
                     className={`py-1.5 px-2.5 text-xs font-medium rounded transition-colors flex items-center justify-center gap-1.5 ${
@@ -1628,6 +1662,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                         ? 'bg-zinc-200 text-zinc-950 font-semibold shadow-sm'
                         : 'text-zinc-400 hover:text-zinc-200'
                     }`}
+                    aria-pressed={inputMode === 'store'}
                     onClick={() => setInputMode('store')}
                     disabled={isCrawling}
                   >
@@ -1641,19 +1676,32 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                         ? 'bg-zinc-200 text-zinc-950 font-semibold shadow-sm'
                         : 'text-zinc-400 hover:text-zinc-200'
                     }`}
+                    aria-pressed={inputMode === 'urls'}
                     onClick={() => setInputMode('urls')}
                     disabled={isCrawling}
                   >
                     <Link2 className="h-3.5 w-3.5" />
                     <span>{t('mode.urls')}</span>
                   </button>
+                  <button
+                    type="button"
+                    className={`py-1.5 px-2.5 text-xs font-medium rounded transition-colors flex items-center justify-center ${isAliExpressMode
+                      ? 'bg-zinc-200 text-zinc-950 font-semibold shadow-sm'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                    aria-pressed={isAliExpressMode}
+                    onClick={() => setInputMode('aliexpress')}
+                    disabled={isCrawling}
+                  >
+                    {t('mode.aliexpress')}
+                  </button>
                 </div>
 
-                {inputMode === 'urls' ? (
+                {isProductLinksMode ? (
                   /* Batch URLs Mode */
                   <div className="space-y-3">
                     <div className="flex items-center justify-between text-xs">
-                      <label className="text-[11px] font-medium text-zinc-300 flex items-center gap-1.5">
+                      <label htmlFor="product-urls-textarea" className="text-[11px] font-medium text-zinc-300 flex items-center gap-1.5">
                         <ExternalLink className="h-3.5 w-3.5 text-zinc-400" />
                         <span>{t('input.urls.title')}</span>
                       </label>
@@ -1698,7 +1746,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                     <textarea
                       id="product-urls-textarea"
                       rows={8}
-                      placeholder={t('input.urls.placeholder')}
+                      placeholder={isAliExpressMode ? ALIEXPRESS_SAMPLE_URL : t('input.urls.placeholder')}
                       className="w-full p-2.5 text-xs font-mono rounded-md bg-zinc-900/90 border border-border text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-zinc-400 resize-y leading-relaxed"
                       value={productUrlsText}
                       onChange={(e) => setProductUrlsText(e.target.value)}
@@ -1728,7 +1776,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                     </div>
 
                     <p className="text-[10px] text-zinc-500 leading-tight">
-                      {t('input.urls.help')}
+                      {t(isAliExpressMode ? 'input.aliexpress.validation' : 'input.urls.help')}
                     </p>
                   </div>
                 ) : (
@@ -2044,90 +2092,95 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
 
               <CardContent className="p-5 space-y-4">
                 {/* Target Market & Auto Currency Conversion with Switch */}
-                <div className="p-3.5 rounded-lg bg-zinc-900/90 border border-border space-y-2.5 transition-all">
-                  <div className="flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-2">
-                      <Coins className="h-4 w-4 text-amber-400 shrink-0" />
-                      <div>
-                        <span className="font-semibold text-zinc-200">
-                          {t('settings.market.switch_label')}
-                        </span>
-                        <div className="text-[11px] text-zinc-400">
-                          {isAutoConvertPriceEnabled
-                            ? (effectiveTargetCurrency !== 'ORIGINAL' ? `Chuyển sang: ${effectiveTargetCurrency} (Wise Live)` : 'Giữ nguyên gốc')
-                            : t('settings.market.disabled_hint')}
+                {isAliExpressMode ? (
+                  <p className="text-xs text-zinc-400">{t('input.aliexpress.usd_price')}</p>
+                ) : (
+                  <div className="p-3.5 rounded-lg bg-zinc-900/90 border border-border space-y-2.5 transition-all">
+                    <div className="flex items-center justify-between text-xs">
+                      <div className="flex items-center gap-2">
+                        <Coins className="h-4 w-4 text-amber-400 shrink-0" />
+                        <div>
+                          <span className="font-semibold text-zinc-200">
+                            {t('settings.market.switch_label')}
+                          </span>
+                          <div className="text-[11px] text-zinc-400">
+                            {isAutoConvertPriceEnabled
+                              ? (effectiveTargetCurrency !== 'ORIGINAL' ? `Chuyển sang: ${effectiveTargetCurrency} (Wise Live)` : 'Giữ nguyên gốc')
+                              : t('settings.market.disabled_hint')}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className={cn(
-                        "text-[10px] font-mono px-2 py-0.5 rounded border transition-colors",
-                        isAutoConvertPriceEnabled
-                          ? "bg-amber-950/70 border-amber-800/80 text-amber-300"
-                          : "bg-zinc-800/60 border-zinc-700/60 text-zinc-400"
-                      )}>
-                        {isAutoConvertPriceEnabled ? `BẬT (${effectiveTargetCurrency})` : 'TẮT'}
-                      </span>
-                      <Switch
-                        checked={isAutoConvertPriceEnabled}
-                        onCheckedChange={setIsAutoConvertPriceEnabled}
-                        disabled={isCrawling}
-                        aria-label={t('settings.market.switch_label')}
-                      />
-                    </div>
-                  </div>
-
-                  {isAutoConvertPriceEnabled && (
-                    <div className="pt-2 border-t border-border/60 space-y-2.5 animate-in fade-in-50 duration-200">
-                      <div className="space-y-1">
-                        <label className="text-[11px] font-medium text-zinc-300">
-                          {t('settings.market.label')}:
-                        </label>
-                        <select
-                          value={targetMarket}
-                          onChange={(e) => setTargetMarket(e.target.value)}
+                      <div className="flex items-center gap-2">
+                        <span className={cn(
+                          "text-[10px] font-mono px-2 py-0.5 rounded border transition-colors",
+                          isAutoConvertPriceEnabled
+                            ? "bg-amber-950/70 border-amber-800/80 text-amber-300"
+                            : "bg-zinc-800/60 border-zinc-700/60 text-zinc-400"
+                        )}>
+                          {isAutoConvertPriceEnabled ? `BẬT (${effectiveTargetCurrency})` : 'TẮT'}
+                        </span>
+                        <Switch
+                          checked={isAutoConvertPriceEnabled}
+                          onCheckedChange={setIsAutoConvertPriceEnabled}
                           disabled={isCrawling}
-                          className="w-full h-9 rounded-md border border-border bg-zinc-950 px-3 text-xs text-zinc-100 font-medium focus:outline-none focus:ring-1 focus:ring-zinc-400 cursor-pointer"
-                        >
-                          {TARGET_MARKETS.map((m) => (
-                            <option key={m.code} value={m.code}>
-                              {m.label}
-                            </option>
-                          ))}
-                        </select>
+                          aria-label={t('settings.market.switch_label')}
+                        />
                       </div>
+                    </div>
 
-                      <div className="text-[11px] text-zinc-400 space-y-1.5 pt-0.5">
-                        <p className="flex items-start gap-1.5 leading-relaxed">
-                          <Sparkles className="h-3.5 w-3.5 text-amber-400 shrink-0 mt-0.5" />
-                          <span>
-                            {effectiveTargetCurrency === 'ORIGINAL'
-                              ? 'Giữ nguyên giá gốc của từng sản phẩm khi cào và xuất file CSV.'
-                              : `Tự động nhận diện tiền tệ của từng link sản phẩm (GBP, EUR, CAD, AUD...) và quy đổi sang ${effectiveTargetCurrency}.`}
-                          </span>
-                        </p>
-                        {effectiveTargetCurrency !== 'ORIGINAL' && (
-                          <p className="flex items-center gap-1.5 text-[11px] text-emerald-400/90 bg-emerald-950/30 border border-emerald-900/40 rounded px-2 py-1">
-                            <Zap className="h-3 w-3 text-emerald-400 shrink-0" />
+                    {isAutoConvertPriceEnabled && (
+                      <div className="pt-2 border-t border-border/60 space-y-2.5 animate-in fade-in-50 duration-200">
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-medium text-zinc-300">
+                            {t('settings.market.label')}:
+                          </label>
+                          <select
+                            value={targetMarket}
+                            onChange={(e) => setTargetMarket(e.target.value)}
+                            disabled={isCrawling}
+                            className="w-full h-9 rounded-md border border-border bg-zinc-950 px-3 text-xs text-zinc-100 font-medium focus:outline-none focus:ring-1 focus:ring-zinc-400 cursor-pointer"
+                          >
+                            {TARGET_MARKETS.map((m) => (
+                              <option key={m.code} value={m.code}>
+                                {m.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="text-[11px] text-zinc-400 space-y-1.5 pt-0.5">
+                          <p className="flex items-start gap-1.5 leading-relaxed">
+                            <Sparkles className="h-3.5 w-3.5 text-amber-400 shrink-0 mt-0.5" />
                             <span>
-                              Tỷ giá trực tiếp từ{' '}
-                              <a
-                                href="https://wise.com/us/currency-converter/"
-                                target="_blank"
-                                rel="noreferrer"
-                                className="underline underline-offset-2 hover:text-emerald-300 inline-flex items-center gap-0.5 font-medium"
-                              >
-                                Wise (wise.com)
-                                <ExternalLink className="h-2.5 w-2.5 inline" />
-                              </a>
-                              : Tự động cập nhật mỗi lần cào, không fix cứng.
+                              {effectiveTargetCurrency === 'ORIGINAL'
+                                ? 'Giữ nguyên giá gốc của từng sản phẩm khi cào và xuất file CSV.'
+                                : `Tự động nhận diện tiền tệ của từng link sản phẩm (GBP, EUR, CAD, AUD...) và quy đổi sang ${effectiveTargetCurrency}.`}
                             </span>
                           </p>
-                        )}
+                          {effectiveTargetCurrency !== 'ORIGINAL' && (
+                            <p className="flex items-center gap-1.5 text-[11px] text-emerald-400/90 bg-emerald-950/30 border border-emerald-900/40 rounded px-2 py-1">
+                              <Zap className="h-3 w-3 text-emerald-400 shrink-0" />
+                              <span>
+                                Tỷ giá trực tiếp từ{' '}
+                                <a
+                                  href="https://wise.com/us/currency-converter/"
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="underline underline-offset-2 hover:text-emerald-300 inline-flex items-center gap-0.5 font-medium"
+                                >
+                                  Wise (wise.com)
+                                  <ExternalLink className="h-2.5 w-2.5 inline" />
+                                </a>
+                                : Tự động cập nhật mỗi lần cào, không fix cứng.
+                              </span>
+                            </p>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  )}
-                </div>
+                    )}
+                  </div>
+                )}
+
 
                 {/* Custom Collection Option with Switch */}
                 <div className="p-3.5 rounded-lg bg-zinc-900/90 border border-border space-y-2.5 transition-all">
@@ -2292,15 +2345,17 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                         {t('settings.tags_help')}
                       </p>
 
-                      <label className="flex items-center gap-2 cursor-pointer text-zinc-400 hover:text-zinc-200">
-                        <Checkbox
-                          checked={fetchCollectionsAlso}
-                          onCheckedChange={(c) => setFetchCollectionsAlso(!!c)}
-                          disabled={isCrawling}
-                          className="h-3.5 w-3.5 rounded"
-                        />
-                        <span className="text-[11px]">{t('settings.fetch_categories_also')}</span>
-                      </label>
+                      {!isAliExpressMode && (
+                        <label className="flex items-center gap-2 cursor-pointer text-zinc-400 hover:text-zinc-200">
+                          <Checkbox
+                            checked={fetchCollectionsAlso}
+                            onCheckedChange={(c) => setFetchCollectionsAlso(!!c)}
+                            disabled={isCrawling}
+                            className="h-3.5 w-3.5 rounded"
+                          />
+                          <span className="text-[11px]">{t('settings.fetch_categories_also')}</span>
+                        </label>
+                      )}
                     </div>
                   </div>
                 )}
@@ -2308,7 +2363,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                 {/* Primary Action Buttons */}
                 <div className="space-y-2">
                   {!isCrawling ? (
-                    inputMode === 'urls' ? (
+                    isProductLinksMode ? (
                       <Button
                         type="button"
                         variant="default"
@@ -2702,7 +2757,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                             <TableHead className="text-xs font-semibold text-zinc-400">{t('table.col_vendor')}</TableHead>
                             <TableHead className="text-xs font-semibold text-zinc-400">{t('table.col_variants')}</TableHead>
                             <TableHead className="text-xs font-semibold text-zinc-400">
-                              {t('table.col_price')} {effectiveTargetCurrency !== 'ORIGINAL' ? `(${effectiveTargetCurrency})` : '(Gốc)'}
+                              {t('table.col_price')} {!products.some((product) => product._aliexpress) && (effectiveTargetCurrency !== 'ORIGINAL' ? `(${effectiveTargetCurrency})` : '(Gốc)')}
                             </TableHead>
                             <TableHead className="text-xs font-semibold text-zinc-400">{t('table.col_tags')}</TableHead>
                           </TableRow>
@@ -2712,15 +2767,16 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                             const firstImg = prod.images?.[0]?.src;
                             const priceMin = prod.variants?.[0]?.price;
                             const prodCurrency = prod._sourceCurrency || 'USD';
-                            const prodRate = effectiveTargetCurrency === 'ORIGINAL'
+                            const prodTargetCurrency = prod._aliexpress ? 'USD' : effectiveTargetCurrency;
+                            const prodRate = prodTargetCurrency === 'ORIGINAL'
                               ? 1.0
                               : (prod._exchangeRate && prod._exchangeRate > 0)
                                 ? prod._exchangeRate
-                                : getHighestExchangeRate(prodCurrency, effectiveTargetCurrency);
+                                : getHighestExchangeRate(prodCurrency, prodTargetCurrency);
 
                             const displayConvertedPrice = formatCurrencyPrice(
                               priceMin || '0',
-                              effectiveTargetCurrency,
+                              prodTargetCurrency,
                               prodRate,
                               exportConfig.priceMultiplier,
                               prodCurrency
@@ -2778,7 +2834,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                                 </TableCell>
                                 <TableCell className="font-mono font-semibold text-xs text-emerald-400">
                                   <div>{priceMin ? displayConvertedPrice : '-'}</div>
-                                  {effectiveTargetCurrency !== 'ORIGINAL' && prodCurrency !== effectiveTargetCurrency && priceMin && (
+                                  {prodTargetCurrency !== 'ORIGINAL' && prodCurrency !== prodTargetCurrency && priceMin && (
                                     <div className="text-[10px] text-zinc-500 font-normal">
                                       Gốc: {prodCurrency} {priceMin} (Wise: ×{prodRate})
                                     </div>

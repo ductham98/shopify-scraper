@@ -41,6 +41,7 @@ export interface ShopifyVariant {
   image_id?: number | string | null;
   weight?: number;
   weight_unit?: string;
+  cost_per_item?: string;
   inventory_quantity?: number;
   requires_shipping?: boolean;
 }
@@ -66,6 +67,7 @@ export interface ShopifyProduct {
   _targetCurrency?: string;
   _originalPrice?: string;
   _exchangeRate?: number;
+  _aliexpress?: { url: string; data: Record<string, unknown> };
 }
 
 export interface ShopifyCollection {
