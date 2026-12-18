@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { chromium } from 'playwright';
+import { chromium } from 'playwright-core';
+import chromiumMin from '@sparticuz/chromium-min';
 import { extractAliExpressPage, readAliExpressPageData } from '../../../../lib/aliexpress-page';
 import { captureAliExpressDescription, readRenderedAliExpressProduct, selectAliExpressUsd } from '../../../../lib/aliexpress-rendered';
 import { descriptionHtml, hasDescriptionContent } from '../../../../lib/aliexpress-product';
@@ -44,12 +45,52 @@ async function readPage(url: URL, timeout: number): Promise<string> {
   }
 }
 
+const DEFAULT_CHROMIUM_PACK_URL =
+  'https://github.com/Sparticuz/chromium/releases/download/v158.0.1/chromium-v158.0.1-pack.x64.tar';
+
+async function launchAliExpressBrowser() {
+  const wsEndpoint = process.env.BROWSER_WS_ENDPOINT?.trim();
+  if (wsEndpoint) {
+    return chromium.connectOverCDP(wsEndpoint, { timeout: 15000 });
+  }
+
+  const customExecutable = process.env.ALIEXPRESS_CHROMIUM_PATH?.trim();
+  if (customExecutable) {
+    return chromium.launch({
+      headless: true,
+      timeout: 10000,
+      executablePath: customExecutable,
+    });
+  }
+
+  const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+  if (isServerless) {
+    const packUrl = process.env.CHROMIUM_PACK_URL?.trim() || DEFAULT_CHROMIUM_PACK_URL;
+    const executablePath = await chromiumMin.executablePath(packUrl);
+    return chromium.launch({
+      args: chromiumMin.args,
+      executablePath,
+      headless: true,
+      timeout: 20000,
+    });
+  }
+
+  try {
+    return await chromium.launch({
+      headless: true,
+      timeout: 8000,
+    });
+  } catch {
+    return chromium.launch({
+      channel: 'chrome',
+      headless: true,
+      timeout: 8000,
+    });
+  }
+}
+
 async function renderProduct(url: URL, id: string) {
-  const browser = await chromium.launch({
-    headless: true,
-    timeout: 5000,
-    executablePath: process.env.ALIEXPRESS_CHROMIUM_PATH || undefined,
-  });
+  const browser = await launchAliExpressBrowser();
   try {
     const context = await browser.newContext({ locale: 'en-US', serviceWorkers: 'block' });
     await context.route('**/*', (route) => {
