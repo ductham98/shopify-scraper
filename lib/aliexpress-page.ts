@@ -69,8 +69,20 @@ export function extractAliExpressPage(states: unknown[], id: string, rendered: {
   const matrix = list(sku.skuPriceList ?? sku.skuList ?? sku.skuPaths ?? sku.skuPrices);
   const titleFromPage = title.trim();
   if (!titleFromPage) throw new Error('AliExpress không cung cấp dữ liệu sản phẩm trên trang công khai.');
-  const singlePrice = firstText(offers.price, record(prices.minAmount).value, record(prices.originalPrice).value);
-  const singleCurrency = firstText(offers.priceCurrency, record(prices.minAmount).currency, prices.currencyCode);
+  const singlePrice = firstText(
+    record(prices.originalPrice).value,
+    record(prices.salePrice).value,
+    record(prices.activityPrice).value,
+    offers.price,
+    offers.lowPrice
+  );
+  const singleCurrency = firstText(
+    record(prices.originalPrice).currency,
+    record(prices.salePrice).currency,
+    record(prices.activityPrice).currency,
+    prices.currencyCode,
+    offers.priceCurrency
+  );
   const props = new Map<string, Record<string, unknown>>();
   for (const axis of axes) {
     const key = field(axis.skuPropertyId ?? axis.propertyId);
@@ -89,9 +101,15 @@ export function extractAliExpressPage(states: unknown[], id: string, rendered: {
     const val = record(item.skuVal ?? item.priceInfo ?? item);
     const skuId = firstText(item.skuIdStr, item.skuId, item.id);
     const priceInfo = record(record(prices.skuIdStrPriceInfoMap)[skuId] ?? record(prices.skuPriceInfoMap)[skuId]);
-    const sale = record(val.skuActivityAmount ?? val.activityAmount ?? val.salePrice ?? priceInfo.salePrice ?? priceInfo.discountPrice);
-    const regular = record(val.skuAmount ?? val.amount ?? val.originalPrice ?? priceInfo.originalPrice);
-    const localSale = field(priceInfo.salePriceLocal).match(/\|(\d+(?:\.\d+)?)\|/)?.[1];
+    const regular = record(
+      priceInfo.originalPrice
+      ?? val.originalPrice
+      ?? val.skuAmount
+      ?? priceInfo.salePrice
+      ?? priceInfo.activityPrice
+      ?? val.salePrice
+      ?? val.skuActivityAmount
+    );
     const path = firstText(item.skuAttr, item.skuPropIds, item.skuPath, item.path);
     const keys = path.match(/\d+:\d+/g) || [];
     const matched = keys.map((key) => props.get(key)).filter(Boolean);
@@ -101,9 +119,8 @@ export function extractAliExpressPage(states: unknown[], id: string, rendered: {
     return {
       sku_id: skuId,
       sku_code: item.skuCode,
-      sku_price: firstText(regular.value, val.price, item.price),
-      offer_sale_price: firstText(sale.value, val.salePrice, localSale),
-      currency_code: firstText(sale.currency, regular.currency, val.currencyCode, singleCurrency),
+      sku_price: field(regular.value),
+      currency_code: firstText(regular.currency, val.currencyCode, singleCurrency),
       sku_available_stock: val.availQuantity ?? val.inventory ?? item.skuStock,
       sku_stock: val.isAvailable ?? item.salable,
       sku_image: item.skuImage,
@@ -125,7 +142,7 @@ export function extractAliExpressPage(states: unknown[], id: string, rendered: {
     .map((entry) => firstText(entry, record(entry).url, record(entry).src)).filter(Boolean);
   const result = {
     ae_item_base_info_dto: { subject: title, detail, currency_code: currency },
-    ae_item_sku_info_dtos: currency ? rows : rows.map((row) => ({ ...row, sku_price: '', offer_sale_price: '', currency_code: '' })),
+    ae_item_sku_info_dtos: currency ? rows : rows.map((row) => ({ ...row, sku_price: '', currency_code: '' })),
     ae_multimedia_info_dto: { image_urls: imgs },
     ae_item_properties: specs,
     ae_store_info: { store_name: firstText(store.storeName, record(structured.brand).name, structured.brand) },

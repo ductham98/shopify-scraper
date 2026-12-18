@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { chromium } from 'playwright';
 import { extractAliExpressPage, readAliExpressPageData } from '../../../../lib/aliexpress-page';
-import { readRenderedAliExpressProduct } from '../../../../lib/aliexpress-rendered';
-import { descriptionHtml } from '../../../../lib/aliexpress-product';
-import { isAliExpressHost } from '../../../../lib/aliexpress-url';
+import { captureAliExpressDescription, readRenderedAliExpressProduct, selectAliExpressUsd } from '../../../../lib/aliexpress-rendered';
+import { descriptionHtml, hasDescriptionContent } from '../../../../lib/aliexpress-product';
+import { getAliExpressProductId, isAliExpressHost } from '../../../../lib/aliexpress-url';
+import { fetchAliExpressProductViaApi, hasAliExpressApiCredentials } from '../../../../lib/aliexpress-api';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -56,12 +57,17 @@ async function renderProduct(url: URL, id: string) {
       return trustedAsset(target) ? route.continue() : route.abort();
     });
     const page = await context.newPage();
+    const readDescriptionDocument = captureAliExpressDescription(page, id);
     await page.goto(url.href, { waitUntil: 'domcontentloaded', timeout: 9000 });
     const landed = new URL(page.url());
-    if (!isAliExpressHost(landed.hostname) || !/^\/(?:item|i)\//.test(landed.pathname)) {
+    if (landed.pathname.includes('/_____tmd_____/')) {
+      throw new Error('AliExpress yêu cầu xác minh trước khi hiển thị sản phẩm.');
+    }
+    if (getAliExpressProductId(landed) !== id) {
       throw new Error('AliExpress chuyển hướng khỏi trang sản phẩm công khai.');
     }
-    return await readRenderedAliExpressProduct(page, id);
+    await selectAliExpressUsd(page);
+    return await readRenderedAliExpressProduct(page, id, readDescriptionDocument);
   } finally {
     await browser.close();
   }
@@ -76,17 +82,30 @@ export async function GET(request: NextRequest) {
   const host = /^(?:(?:www|[a-z]{2})\.aliexpress\.com|(?:www\.)?aliexpress\.us)$/i.test(requestedHost)
     ? requestedHost : 'www.aliexpress.com';
   const url = new URL(`https://${host}/item/${id}.html`);
+
+  // Priority 1: Official AliExpress Open Platform API (no anti-bot verify, no end-user account needed, returns USD regular price)
+  if (hasAliExpressApiCredentials()) {
+    try {
+      const apiProduct = await fetchAliExpressProductViaApi(id);
+      if (apiProduct._aliexpress) apiProduct._aliexpress.url = url.href;
+      return NextResponse.json({ product: apiProduct });
+    } catch (apiError) {
+      const msg = apiError instanceof Error ? apiError.message : 'Lỗi kết nối AliExpress Open Platform API.';
+      return NextResponse.json({ error: msg }, { status: 422 });
+    }
+  }
+
   const raw = await readPage(url, 4500).catch(() => '');
   let product;
   try {
     const embedded = extractAliExpressPage(readAliExpressPageData(raw), id);
     const { descriptionUrl } = embedded;
-    let hasDescription = embedded.hasDescription;
+    let hasDescription = embedded.hasDescription && !descriptionUrl;
     if (descriptionUrl) {
       const detailUrl = new URL(descriptionUrl.replace(/&amp;/gi, '&'), url);
       if (trustedAsset(detailUrl)) {
-        const detail = descriptionHtml(await readPage(detailUrl, 2500));
-        if (detail.trim()) {
+        const detail = descriptionHtml(await readPage(detailUrl, 2500), detailUrl.href);
+        if (hasDescriptionContent(detail)) {
           embedded.product.body_html = detail + (embedded.product.body_html || '');
           hasDescription = true;
         }
@@ -129,7 +148,7 @@ export async function GET(request: NextRequest) {
 function missingFields(product: NonNullable<Awaited<ReturnType<typeof renderProduct>>['product']>, hasMatrix: boolean, hasDescription: boolean) {
   return [
     ...(!hasMatrix || !product.variants.length ? ['biến thể'] : []),
-    ...(!product._sourceCurrency || product.variants.some((variant) => !variant.price) ? ['giá theo biến thể và tiền tệ'] : []),
+    ...(!product._sourceCurrency || !/^[A-Z]{3}$/.test(product._sourceCurrency) || product.variants.some((variant) => !variant.price) ? ['giá theo biến thể'] : []),
     ...(!product.images.length ? ['ảnh sản phẩm'] : []),
     ...(!hasDescription || !product.body_html ? ['mô tả'] : []),
   ];

@@ -26,10 +26,11 @@ export function escapeHtml(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-function imageUrl(value: unknown): string {
+function imageUrl(value: unknown, baseUrl?: string): string {
   const source = field(value).replace(/^\/\//, 'https://');
   try {
-    const url = new URL(source);
+    if (!source) return '';
+    const url = new URL(source, baseUrl);
     if (/^https?:$/.test(url.protocol) && !url.username && !url.password) return url.href;
   } catch {
     // Ignore missing or invalid media URLs.
@@ -39,7 +40,12 @@ function imageUrl(value: unknown): string {
 
 const descriptionTags = new Set('p div span h1 h2 h3 h4 h5 h6 br hr ul ol li table thead tbody tfoot tr th td b strong i em u s sub sup blockquote pre'.split(' '));
 
-export function descriptionHtml(html: string): string {
+export function hasDescriptionContent(html: string): boolean {
+  if (/<img\s/i.test(html)) return true;
+  return Boolean(html.replace(/<[^>]*>/g, '').replace(/&(?:nbsp|#160|#xA0);/gi, '').trim());
+}
+
+export function descriptionHtml(html: string, baseUrl?: string): string {
   return html
     .replace(/<!--[\s\S]*?(?:-->|$)|<(script|style|iframe)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, '')
     .replace(/<\/?[a-z][a-z0-9:-]*(?=\s|\/?>)(?:"[^"]*"|'[^']*'|[^'"<>])*>|</gi, (token) => {
@@ -53,7 +59,8 @@ export function descriptionHtml(html: string): string {
           const match = attributes.find((part) => part[1].toLowerCase() === key);
           return match ? (match[2] ?? match[3] ?? match[4]).replace(/&amp;/gi, '&') : '';
         };
-        const src = imageUrl(get('src')) || imageUrl(get('data-src'));
+        const src = ['data-src', 'data-original', 'data-lazy-src', 'src']
+          .map((key) => imageUrl(get(key), baseUrl)).find(Boolean);
         return src ? `<img src="${escapeHtml(src)}" alt="${escapeHtml(get('alt'))}">` : '';
       }
       return descriptionTags.has(lower) ? `<${closing}${lower}>` : '';
@@ -142,9 +149,7 @@ export function normalizeAliExpressProduct(payload: unknown, requestedId: string
     const skuId = field(sku.sku_id) || field(sku.id);
     const skuCode = field(sku.sku_code);
     const skuCurrency = field(sku.currency_code).toUpperCase();
-    const regular = amount(sku.sku_price);
-    const sale = amount(sku.offer_sale_price);
-    const price = sale || regular;
+    const price = amount(sku.sku_price);
     if ((skuCurrency && skuCurrency !== currency) || !/^[A-Z]{3}$/.test(currency)) {
       throw new Error('AliExpress trả về tiền tệ không nhất quán giữa các biến thể.');
     }
@@ -179,7 +184,7 @@ export function normalizeAliExpressProduct(payload: unknown, requestedId: string
       position: index + 1,
       sku: skuCode || skuId || null,
       price,
-      compare_at_price: sale && regular && Number(regular) > Number(sale) ? regular : null,
+      compare_at_price: null,
       cost_per_item: price || undefined,
       barcode: field(sku.barcode) || null,
       option1: values[0],

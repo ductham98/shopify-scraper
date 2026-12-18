@@ -208,14 +208,16 @@ export function generateShopifyProductCsv(products: ShopifyProduct[], config: Ex
 
       // Calculate exchange rate for this specific product based on its detected currency
       const productCurrency = product._sourceCurrency || 'USD';
-      const targetCurrency = config.targetCurrency || 'USD';
-      const productExchangeRate = (config.targetMarket === 'ORIGINAL' || targetCurrency === 'ORIGINAL')
+      const targetCurrency = product._aliexpress ? 'USD' : (config.targetCurrency || 'USD');
+      const productExchangeRate = (!product._aliexpress && (config.targetMarket === 'ORIGINAL' || targetCurrency === 'ORIGINAL'))
         ? 1.0
-        : (product._exchangeRate && product._exchangeRate > 0)
-          ? product._exchangeRate
-          : (config.exchangeRate && config.sourceCurrency === productCurrency)
-            ? config.exchangeRate
-            : getHighestExchangeRate(productCurrency, targetCurrency);
+        : (productCurrency === targetCurrency)
+          ? 1.0
+          : (product._exchangeRate && product._exchangeRate > 0)
+            ? product._exchangeRate
+            : (config.exchangeRate && config.sourceCurrency === productCurrency)
+              ? config.exchangeRate
+              : getHighestExchangeRate(productCurrency, targetCurrency);
 
       const price = variant ? calculatePrice(variant.price, config.priceMultiplier, productExchangeRate) : '';
       const comparePrice = variant ? calculatePrice(variant.compare_at_price, config.priceMultiplier, productExchangeRate) : '';

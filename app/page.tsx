@@ -1243,18 +1243,19 @@ function ScraperApp() {
         }
 
         // Calculate product-specific live exchange rate from Wise
+        const productTargetCurrency = item.isAliExpress ? 'USD' : effectiveTargetCurrency;
         let productRate = 1.0;
-        if (effectiveTargetCurrency !== 'ORIGINAL') {
-          if (detectedCurrency === effectiveTargetCurrency) {
+        if (productTargetCurrency !== 'ORIGINAL') {
+          if (detectedCurrency === productTargetCurrency) {
             productRate = 1.0;
           } else {
-            const pairKey = `${detectedCurrency}->${effectiveTargetCurrency}`;
+            const pairKey = `${detectedCurrency}->${productTargetCurrency}`;
             if (sessionWiseRates.has(pairKey)) {
               productRate = sessionWiseRates.get(pairKey)!;
             } else {
-              productRate = await fetchLiveWiseRate(detectedCurrency, effectiveTargetCurrency);
+              productRate = await fetchLiveWiseRate(detectedCurrency, productTargetCurrency);
               sessionWiseRates.set(pairKey, productRate);
-              addLog(`⚡ [Tỷ giá Wise] 1 ${detectedCurrency} = ${productRate} ${effectiveTargetCurrency} (wise.com)`);
+              addLog(`⚡ [Tỷ giá Wise] 1 ${detectedCurrency} = ${productRate} ${productTargetCurrency} (wise.com)`);
             }
           }
         }
@@ -1262,7 +1263,7 @@ function ScraperApp() {
         // Save original and converted pricing metadata
         const rawOrigPrice = product.variants?.[0]?.price || '0';
         product._sourceCurrency = detectedCurrency;
-        product._targetCurrency = effectiveTargetCurrency;
+        product._targetCurrency = productTargetCurrency;
         product._originalPrice = rawOrigPrice;
         product._exchangeRate = productRate;
 
@@ -1294,14 +1295,14 @@ function ScraperApp() {
 
         const priceDisplay = formatCurrencyPrice(
           rawOrigPrice,
-          effectiveTargetCurrency,
+          productTargetCurrency,
           productRate,
           exportConfig.priceMultiplier,
           detectedCurrency
         );
 
-        const rateNotice = (effectiveTargetCurrency !== 'ORIGINAL' && detectedCurrency !== effectiveTargetCurrency)
-          ? ` [Wise: 1 ${detectedCurrency} = ${productRate} ${effectiveTargetCurrency}]`
+        const rateNotice = (productTargetCurrency !== 'ORIGINAL' && detectedCurrency !== productTargetCurrency)
+          ? ` [Wise: 1 ${detectedCurrency} = ${productRate} ${productTargetCurrency}]`
           : ` [${detectedCurrency}]`;
         addLog(`✓ [${currentIdx}/${totalToCrawl}] "${product.title.slice(0, 32)}..." — ${priceDisplay}${rateNotice} (${product.variants?.length || 1} biến thể, ${product.images?.length || 0} ảnh)`);
 
@@ -2091,90 +2092,95 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
 
               <CardContent className="p-5 space-y-4">
                 {/* Target Market & Auto Currency Conversion with Switch */}
-                <div className="p-3.5 rounded-lg bg-zinc-900/90 border border-border space-y-2.5 transition-all">
-                  <div className="flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-2">
-                      <Coins className="h-4 w-4 text-amber-400 shrink-0" />
-                      <div>
-                        <span className="font-semibold text-zinc-200">
-                          {t('settings.market.switch_label')}
-                        </span>
-                        <div className="text-[11px] text-zinc-400">
-                          {isAutoConvertPriceEnabled
-                            ? (effectiveTargetCurrency !== 'ORIGINAL' ? `Chuyển sang: ${effectiveTargetCurrency} (Wise Live)` : 'Giữ nguyên gốc')
-                            : t('settings.market.disabled_hint')}
+                {isAliExpressMode ? (
+                  <p className="text-xs text-zinc-400">{t('input.aliexpress.usd_price')}</p>
+                ) : (
+                  <div className="p-3.5 rounded-lg bg-zinc-900/90 border border-border space-y-2.5 transition-all">
+                    <div className="flex items-center justify-between text-xs">
+                      <div className="flex items-center gap-2">
+                        <Coins className="h-4 w-4 text-amber-400 shrink-0" />
+                        <div>
+                          <span className="font-semibold text-zinc-200">
+                            {t('settings.market.switch_label')}
+                          </span>
+                          <div className="text-[11px] text-zinc-400">
+                            {isAutoConvertPriceEnabled
+                              ? (effectiveTargetCurrency !== 'ORIGINAL' ? `Chuyển sang: ${effectiveTargetCurrency} (Wise Live)` : 'Giữ nguyên gốc')
+                              : t('settings.market.disabled_hint')}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className={cn(
-                        "text-[10px] font-mono px-2 py-0.5 rounded border transition-colors",
-                        isAutoConvertPriceEnabled
-                          ? "bg-amber-950/70 border-amber-800/80 text-amber-300"
-                          : "bg-zinc-800/60 border-zinc-700/60 text-zinc-400"
-                      )}>
-                        {isAutoConvertPriceEnabled ? `BẬT (${effectiveTargetCurrency})` : 'TẮT'}
-                      </span>
-                      <Switch
-                        checked={isAutoConvertPriceEnabled}
-                        onCheckedChange={setIsAutoConvertPriceEnabled}
-                        disabled={isCrawling}
-                        aria-label={t('settings.market.switch_label')}
-                      />
-                    </div>
-                  </div>
-
-                  {isAutoConvertPriceEnabled && (
-                    <div className="pt-2 border-t border-border/60 space-y-2.5 animate-in fade-in-50 duration-200">
-                      <div className="space-y-1">
-                        <label className="text-[11px] font-medium text-zinc-300">
-                          {t('settings.market.label')}:
-                        </label>
-                        <select
-                          value={targetMarket}
-                          onChange={(e) => setTargetMarket(e.target.value)}
+                      <div className="flex items-center gap-2">
+                        <span className={cn(
+                          "text-[10px] font-mono px-2 py-0.5 rounded border transition-colors",
+                          isAutoConvertPriceEnabled
+                            ? "bg-amber-950/70 border-amber-800/80 text-amber-300"
+                            : "bg-zinc-800/60 border-zinc-700/60 text-zinc-400"
+                        )}>
+                          {isAutoConvertPriceEnabled ? `BẬT (${effectiveTargetCurrency})` : 'TẮT'}
+                        </span>
+                        <Switch
+                          checked={isAutoConvertPriceEnabled}
+                          onCheckedChange={setIsAutoConvertPriceEnabled}
                           disabled={isCrawling}
-                          className="w-full h-9 rounded-md border border-border bg-zinc-950 px-3 text-xs text-zinc-100 font-medium focus:outline-none focus:ring-1 focus:ring-zinc-400 cursor-pointer"
-                        >
-                          {TARGET_MARKETS.map((m) => (
-                            <option key={m.code} value={m.code}>
-                              {m.label}
-                            </option>
-                          ))}
-                        </select>
+                          aria-label={t('settings.market.switch_label')}
+                        />
                       </div>
+                    </div>
 
-                      <div className="text-[11px] text-zinc-400 space-y-1.5 pt-0.5">
-                        <p className="flex items-start gap-1.5 leading-relaxed">
-                          <Sparkles className="h-3.5 w-3.5 text-amber-400 shrink-0 mt-0.5" />
-                          <span>
-                            {effectiveTargetCurrency === 'ORIGINAL'
-                              ? 'Giữ nguyên giá gốc của từng sản phẩm khi cào và xuất file CSV.'
-                              : `Tự động nhận diện tiền tệ của từng link sản phẩm (GBP, EUR, CAD, AUD...) và quy đổi sang ${effectiveTargetCurrency}.`}
-                          </span>
-                        </p>
-                        {effectiveTargetCurrency !== 'ORIGINAL' && (
-                          <p className="flex items-center gap-1.5 text-[11px] text-emerald-400/90 bg-emerald-950/30 border border-emerald-900/40 rounded px-2 py-1">
-                            <Zap className="h-3 w-3 text-emerald-400 shrink-0" />
+                    {isAutoConvertPriceEnabled && (
+                      <div className="pt-2 border-t border-border/60 space-y-2.5 animate-in fade-in-50 duration-200">
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-medium text-zinc-300">
+                            {t('settings.market.label')}:
+                          </label>
+                          <select
+                            value={targetMarket}
+                            onChange={(e) => setTargetMarket(e.target.value)}
+                            disabled={isCrawling}
+                            className="w-full h-9 rounded-md border border-border bg-zinc-950 px-3 text-xs text-zinc-100 font-medium focus:outline-none focus:ring-1 focus:ring-zinc-400 cursor-pointer"
+                          >
+                            {TARGET_MARKETS.map((m) => (
+                              <option key={m.code} value={m.code}>
+                                {m.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="text-[11px] text-zinc-400 space-y-1.5 pt-0.5">
+                          <p className="flex items-start gap-1.5 leading-relaxed">
+                            <Sparkles className="h-3.5 w-3.5 text-amber-400 shrink-0 mt-0.5" />
                             <span>
-                              Tỷ giá trực tiếp từ{' '}
-                              <a
-                                href="https://wise.com/us/currency-converter/"
-                                target="_blank"
-                                rel="noreferrer"
-                                className="underline underline-offset-2 hover:text-emerald-300 inline-flex items-center gap-0.5 font-medium"
-                              >
-                                Wise (wise.com)
-                                <ExternalLink className="h-2.5 w-2.5 inline" />
-                              </a>
-                              : Tự động cập nhật mỗi lần cào, không fix cứng.
+                              {effectiveTargetCurrency === 'ORIGINAL'
+                                ? 'Giữ nguyên giá gốc của từng sản phẩm khi cào và xuất file CSV.'
+                                : `Tự động nhận diện tiền tệ của từng link sản phẩm (GBP, EUR, CAD, AUD...) và quy đổi sang ${effectiveTargetCurrency}.`}
                             </span>
                           </p>
-                        )}
+                          {effectiveTargetCurrency !== 'ORIGINAL' && (
+                            <p className="flex items-center gap-1.5 text-[11px] text-emerald-400/90 bg-emerald-950/30 border border-emerald-900/40 rounded px-2 py-1">
+                              <Zap className="h-3 w-3 text-emerald-400 shrink-0" />
+                              <span>
+                                Tỷ giá trực tiếp từ{' '}
+                                <a
+                                  href="https://wise.com/us/currency-converter/"
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="underline underline-offset-2 hover:text-emerald-300 inline-flex items-center gap-0.5 font-medium"
+                                >
+                                  Wise (wise.com)
+                                  <ExternalLink className="h-2.5 w-2.5 inline" />
+                                </a>
+                                : Tự động cập nhật mỗi lần cào, không fix cứng.
+                              </span>
+                            </p>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  )}
-                </div>
+                    )}
+                  </div>
+                )}
+
 
                 {/* Custom Collection Option with Switch */}
                 <div className="p-3.5 rounded-lg bg-zinc-900/90 border border-border space-y-2.5 transition-all">
@@ -2751,7 +2757,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                             <TableHead className="text-xs font-semibold text-zinc-400">{t('table.col_vendor')}</TableHead>
                             <TableHead className="text-xs font-semibold text-zinc-400">{t('table.col_variants')}</TableHead>
                             <TableHead className="text-xs font-semibold text-zinc-400">
-                              {t('table.col_price')} {effectiveTargetCurrency !== 'ORIGINAL' ? `(${effectiveTargetCurrency})` : '(Gốc)'}
+                              {t('table.col_price')} {!products.some((product) => product._aliexpress) && (effectiveTargetCurrency !== 'ORIGINAL' ? `(${effectiveTargetCurrency})` : '(Gốc)')}
                             </TableHead>
                             <TableHead className="text-xs font-semibold text-zinc-400">{t('table.col_tags')}</TableHead>
                           </TableRow>
@@ -2761,15 +2767,16 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                             const firstImg = prod.images?.[0]?.src;
                             const priceMin = prod.variants?.[0]?.price;
                             const prodCurrency = prod._sourceCurrency || 'USD';
-                            const prodRate = effectiveTargetCurrency === 'ORIGINAL'
+                            const prodTargetCurrency = prod._aliexpress ? 'USD' : effectiveTargetCurrency;
+                            const prodRate = prodTargetCurrency === 'ORIGINAL'
                               ? 1.0
                               : (prod._exchangeRate && prod._exchangeRate > 0)
                                 ? prod._exchangeRate
-                                : getHighestExchangeRate(prodCurrency, effectiveTargetCurrency);
+                                : getHighestExchangeRate(prodCurrency, prodTargetCurrency);
 
                             const displayConvertedPrice = formatCurrencyPrice(
                               priceMin || '0',
-                              effectiveTargetCurrency,
+                              prodTargetCurrency,
                               prodRate,
                               exportConfig.priceMultiplier,
                               prodCurrency
@@ -2827,7 +2834,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                                 </TableCell>
                                 <TableCell className="font-mono font-semibold text-xs text-emerald-400">
                                   <div>{priceMin ? displayConvertedPrice : '-'}</div>
-                                  {effectiveTargetCurrency !== 'ORIGINAL' && prodCurrency !== effectiveTargetCurrency && priceMin && (
+                                  {prodTargetCurrency !== 'ORIGINAL' && prodCurrency !== prodTargetCurrency && priceMin && (
                                     <div className="text-[10px] text-zinc-500 font-normal">
                                       Gốc: {prodCurrency} {priceMin} (Wise: ×{prodRate})
                                     </div>

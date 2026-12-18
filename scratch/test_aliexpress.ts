@@ -1,7 +1,8 @@
-import { parseAliExpressDisplayedPrice } from '../lib/aliexpress-rendered';
+import type { Page, Response } from 'playwright';
+import { captureAliExpressDescription, parseAliExpressDisplayedPrice } from '../lib/aliexpress-rendered';
 import assert from 'node:assert/strict';
 import { extractAliExpressPage, readAliExpressPageData } from '../lib/aliexpress-page';
-import { normalizeAliExpressProduct } from '../lib/aliexpress-product';
+import { descriptionHtml, hasDescriptionContent, normalizeAliExpressProduct } from '../lib/aliexpress-product';
 import { generateShopifyProductCsv } from '../lib/csv-exporter';
 import { parseProductUrl } from '../lib/shopify-url';
 
@@ -61,13 +62,14 @@ const csv = generateShopifyProductCsv([product], {
   includeImages: true,
   includeCollectionColumn: true,
   autoAddCollectionToTags: false,
-  targetCurrency: 'ORIGINAL',
+  targetCurrency: 'VND',
+  targetMarket: 'VN',
 });
 const [headers, first, second] = csv.slice(1).split('\r\n').map((row) => row.split(','));
 const cell = (row: string[], header: string) => row[headers.indexOf(header)];
-assert.equal(cell(first, 'Variant Price'), '32.00');
-assert.equal(cell(first, 'Variant Compare At Price'), '40.00');
-assert.equal(cell(first, 'Cost per item'), '16.00');
+assert.equal(cell(first, 'Variant Price'), '40.00');
+assert.equal(cell(first, 'Variant Compare At Price'), '');
+assert.equal(cell(first, 'Cost per item'), '20.00');
 assert.equal(cell(first, 'Variant Barcode'), '00123');
 assert.equal(cell(first, 'Variant Image'), 'https://example.com/red.jpg');
 assert.equal(cell(second, 'Variant Inventory Qty'), '0');
@@ -92,7 +94,7 @@ const html = `<script>window.runParams = { data: ${JSON.stringify(embedded)} };<
 const extracted = extractAliExpressPage(readAliExpressPageData(html), id);
 assert(extracted.hasMatrix);
 assert.equal(extracted.product.variants.length, 2);
-assert.deepEqual(extracted.product.variants.map(({ price, option1 }) => [price, option1]), [['16', 'Red'], ['22', 'Blue']]);
+assert.deepEqual(extracted.product.variants.map(({ price, option1 }) => [price, option1]), [['20', 'Red'], ['22', 'Blue']]);
 assert.equal(extracted.product.images.length, 3);
 assert.equal(extracted.product.variants[1].inventory_quantity, 0);
 assert.equal(extracted.product.body_html, '<p>Trail shoes</p>');
@@ -116,7 +118,7 @@ const modern = extractAliExpressPage([{ data: { result: {
 assert(modern.hasMatrix);
 assert.equal(modern.product._sourceCurrency, 'VND');
 assert.deepEqual(modern.product.variants.map(({ sku, price, option1 }) => [sku, price, option1]), [
-  ['12000041323329390', '215000', 'Red'], ['12000041323329391', '230000', 'Blue'],
+  ['12000041323329390', '250000', 'Red'], ['12000041323329391', '260000', 'Blue'],
 ]);
 assert.match(modern.descriptionUrl, /aliexpress-media/);
 const partial = extractAliExpressPage([{ '@type': 'Product', name: 'Partial product', description: 'Description' }], id);
@@ -127,5 +129,30 @@ assert.throws(() => extractAliExpressPage([], id), /không cung cấp/);
 assert.deepEqual(parseAliExpressDisplayedPrice('195.288 ₫'), { amount: '195288', currency: 'VND' });
 assert.deepEqual(parseAliExpressDisplayedPrice('US$1,200.45'), { amount: '1200.45', currency: 'USD' });
 assert.deepEqual(parseAliExpressDisplayedPrice('1.145,50 €'), { amount: '1145.50', currency: 'EUR' });
+assert.deepEqual(parseAliExpressDisplayedPrice('US $20.00'), { amount: '20.00', currency: 'USD' });
 assert.equal(parseAliExpressDisplayedPrice('US$8.00 - US$12.00'), undefined);
-console.log('AliExpress URL, normalization, and Shopify CSV checks passed.');
+assert.equal(hasDescriptionContent('<div></div><p>&nbsp;</p>'), false);
+assert.equal(
+  descriptionHtml('<img src="placeholder.gif" data-src="/details.jpg">', 'https://pdp.aliexpress-media.com/description/desc.htm'),
+  '<img src="https://pdp.aliexpress-media.com/details.jpg" alt="">',
+);
+
+async function checkDescriptionDocument() {
+  let receive: (response: Response) => void = () => assert.fail('Description listener was not registered');
+  const page = { on(event: string, callback: typeof receive) {
+    assert.equal(event, 'response');
+    receive = callback;
+  } } as unknown as Page;
+  const readDocument = captureAliExpressDescription(page, id);
+  const response = (productId: string, body: string) => ({
+    url: () => `https://pdp.aliexpress-media.com/product/description/pc/v2/en_US/desc.htm?productId=${productId}`,
+    ok: () => true,
+    headers: () => ({ 'content-type': 'text/html; charset=UTF-8' }),
+    text: async () => body,
+  } as unknown as Response);
+  receive(response('1005001234568', '<p>Another product</p>'));
+  receive(response(id, '<p>Full description</p><img data-src="/details.jpg"><script>unsafe</script>'));
+  assert.equal(await readDocument(), '<p>Full description</p><img src="https://pdp.aliexpress-media.com/details.jpg" alt="">');
+}
+
+void checkDescriptionDocument().then(() => console.log('AliExpress URL, normalization, description HTML, and Shopify CSV checks passed.'));

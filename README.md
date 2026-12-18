@@ -84,7 +84,7 @@ Làm theo các bước hướng dẫn ngắn gọn trên màn hình dòng lệnh
 
 1. Cài dependency bằng `npm install` và cài trình duyệt trên máy chạy ứng dụng bằng `npx playwright install chromium --only-shell`. Nếu Linux thiếu thư viện hệ thống, dùng `npx playwright install --with-deps chromium`.
 2. Chọn **AliExpress**, dán một URL sản phẩm trực tiếp hoặc một danh sách, mỗi dòng một link. Công cụ chạy ngầm trên máy chủ và cập nhật tiến độ trong ứng dụng. Chế độ **Theo danh sách link** vẫn hỗ trợ danh sách trộn từ nhiều nguồn.
-3. Dùng **Xuất CSV sản phẩm** như các nguồn hiện có. CSV giữ ảnh sản phẩm, ảnh tùy chọn nếu có, mô tả HTML, từng tổ hợp tùy chọn và giá tương ứng. Thông số hiển thị được đưa vào mô tả. Giá và tồn kho dùng dữ liệu trang công khai cung cấp.
+3. Dùng **Xuất CSV sản phẩm** như các nguồn hiện có. CSV giữ ảnh sản phẩm, ảnh tùy chọn nếu có, mô tả HTML, từng tổ hợp tùy chọn và giá tương ứng. Thông số hiển thị được đưa vào mô tả. Ứng dụng chọn USD trên trang AliExpress và lấy giá gốc hiển thị của từng biến thể. Nếu trang chỉ có giá ưu đãi hoặc không xác minh được USD, link báo lỗi. Tồn kho dùng dữ liệu trang công khai cung cấp.
 
 Ứng dụng đọc dữ liệu trong HTML, hoặc mở trang bằng Chromium ẩn danh và chọn các tùy chọn hiển thị để đọc giá. Luồng này không yêu cầu tài khoản, khóa API hoặc token AliExpress. Nếu thiếu danh sách biến thể, giá, ảnh hoặc mô tả, link xuất hiện trong danh sách lỗi để tránh nhập sản phẩm thiếu dữ liệu. Các trường AliExpress không công bố trên trang, như SKU nhà bán hoặc tồn kho chính xác, sẽ để trống hoặc dùng tồn kho an toàn bằng 0. Gói JSON giữ dữ liệu nguồn đọc được.
 
