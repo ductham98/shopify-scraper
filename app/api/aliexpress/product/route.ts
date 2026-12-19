@@ -7,6 +7,12 @@ import { descriptionHtml, hasDescriptionContent } from '../../../../lib/aliexpre
 import { getAliExpressProductId, isAliExpressHost } from '../../../../lib/aliexpress-url';
 import { fetchAliExpressProductViaApi, hasAliExpressApiCredentials } from '../../../../lib/aliexpress-api';
 
+import { AliExpressPause, checkAccess } from '../../../../lib/aliexpress-access';
+
+function paused(error: AliExpressPause) {
+  return NextResponse.json({ error: error.message, pauseAliExpress: true }, { status: error.status });
+}
+
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 export const maxDuration = 80;
@@ -27,6 +33,7 @@ async function readPage(url: URL, timeout: number): Promise<string> {
     cache: 'no-store',
     signal: AbortSignal.timeout(timeout),
   });
+  checkAccess(response.status, response.headers.get('location') || '');
   if (!response.ok || !response.body) return '';
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -35,7 +42,11 @@ async function readPage(url: URL, timeout: number): Promise<string> {
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done) return text + decoder.decode();
+      if (done) {
+        text += decoder.decode();
+        checkAccess(response.status, '', text);
+        return text;
+      }
       size += value.byteLength;
       if (size > maxBytes) return '';
       text += decoder.decode(value, { stream: true });
@@ -63,7 +74,7 @@ async function launchAliExpressBrowser() {
     });
   }
 
-  const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+  const isServerless = Boolean(process.env.VERCEL || process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME);
   if (isServerless) {
     const packUrl = process.env.CHROMIUM_PACK_URL?.trim() || DEFAULT_CHROMIUM_PACK_URL;
     const executablePath = await chromiumMin.executablePath(packUrl);
@@ -99,10 +110,11 @@ async function renderProduct(url: URL, id: string) {
     });
     const page = await context.newPage();
     const readDescriptionDocument = captureAliExpressDescription(page, id);
-    await page.goto(url.href, { waitUntil: 'domcontentloaded', timeout: 9000 });
+    const navigation = await page.goto(url.href, { waitUntil: 'domcontentloaded', timeout: 9000 });
     const landed = new URL(page.url());
-    if (landed.pathname.includes('/_____tmd_____/')) {
-      throw new Error('AliExpress yêu cầu xác minh trước khi hiển thị sản phẩm.');
+    checkAccess(navigation?.status() || 0, landed.pathname);
+    if (await page.locator('#J_MIDDLEWARE_FRAME_WIDGET').count()) {
+      throw new AliExpressPause(403);
     }
     if (getAliExpressProductId(landed) !== id) {
       throw new Error('AliExpress chuyển hướng khỏi trang sản phẩm công khai.');
@@ -131,12 +143,18 @@ export async function GET(request: NextRequest) {
       if (apiProduct._aliexpress) apiProduct._aliexpress.url = url.href;
       return NextResponse.json({ product: apiProduct });
     } catch (apiError) {
+      if (apiError instanceof AliExpressPause) return paused(apiError);
       const msg = apiError instanceof Error ? apiError.message : 'Lỗi kết nối AliExpress Open Platform API.';
       return NextResponse.json({ error: msg }, { status: 422 });
     }
   }
 
-  const raw = await readPage(url, 4500).catch(() => '');
+  let raw = '';
+  try {
+    raw = await readPage(url, 4500);
+  } catch (error) {
+    if (error instanceof AliExpressPause) return paused(error);
+  }
   let product;
   try {
     const embedded = extractAliExpressPage(readAliExpressPageData(raw), id);
@@ -155,7 +173,8 @@ export async function GET(request: NextRequest) {
     if (missingFields(embedded.product, embedded.hasMatrix, hasDescription).length === 0) {
       product = embedded.product;
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof AliExpressPause) return paused(error);
     // Pages whose initial HTML has no complete data need to be rendered.
   }
 
@@ -174,6 +193,8 @@ export async function GET(request: NextRequest) {
       product = rendered.product;
     } catch (error) {
       const reason = error instanceof Error ? error.message : '';
+      if (error instanceof AliExpressPause) return paused(error);
+      if (reason.startsWith('AliExpress yêu cầu xác minh')) return paused(new AliExpressPause(403));
       const message = reason.includes("Executable doesn't exist")
         ? 'Chưa cài Chromium. Chạy npx playwright install chromium trên máy chủ.'
         : reason.startsWith('Trang') || reason.startsWith('Không') || reason.startsWith('AliExpress')

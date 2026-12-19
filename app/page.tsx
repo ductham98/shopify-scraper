@@ -184,9 +184,14 @@ function ScraperApp() {
     const valid: ReturnType<typeof parseProductUrl>[] = [];
     const invalid: string[] = [];
 
+    const seenAliIds = new Set<string>();
     for (const line of rawLines) {
       const parsed = parseProductUrl(line);
       if (parsed.isValid && (!isAliExpressMode || parsed.aliExpressProductId)) {
+        if (parsed.aliExpressProductId) {
+          if (seenAliIds.has(parsed.aliExpressProductId)) continue;
+          seenAliIds.add(parsed.aliExpressProductId);
+        }
         valid.push(parsed);
       } else {
         invalid.push(line);
@@ -194,7 +199,7 @@ function ScraperApp() {
     }
 
     return {
-      totalCount: rawLines.length,
+      totalCount: valid.length + invalid.length,
       valid,
       invalid,
     };
@@ -1070,6 +1075,7 @@ function ScraperApp() {
 
     const loadedProductsMap = new Map<string, ShopifyProduct>();
     const sessionWiseRates = new Map<string, number>();
+    let aliPause = '';
     let errorCount = 0;
 
     for (let i = 0; i < totalToCrawl; i++) {
@@ -1104,6 +1110,7 @@ function ScraperApp() {
         // Detect currency from URL pattern (domain, subdomains, path, query param)
         const urlCurrency = item.isAliExpress ? 'USD' : detectCurrencyFromUrl(item.normalizedUrl);
         if (item.isAliExpress) {
+          if (aliPause) throw new Error(aliPause);
           if (!item.aliExpressProductId) throw new Error(t('urls.aliexpress_product_link'));
           const query = new URLSearchParams({
             id: item.aliExpressProductId,
@@ -1112,7 +1119,12 @@ function ScraperApp() {
           const response = await fetch(`/api/aliexpress/product?${query}`, {
             signal: AbortSignal.timeout(85000),
           });
-          const data = await response.json();
+          if ([401, 403, 429].includes(response.status)) {
+            aliPause = 'Tạm dừng AliExpress trong đợt này (HTTP ' + response.status + ').';
+          }
+          const data = await response.json().catch(() => ({}));
+          if (data.pauseAliExpress && data.error) aliPause = data.error;
+          if (aliPause) throw new Error(aliPause);
           if (!response.ok || !data.product) throw new Error(data.error || `AliExpress HTTP ${response.status}`);
           product = data.product as ShopifyProduct;
           detectedCurrency = product._sourceCurrency || 'USD';
