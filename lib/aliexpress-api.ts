@@ -1,3 +1,4 @@
+import { checkAccess } from './aliexpress-access';
 import crypto from 'node:crypto';
 import { normalizeAliExpressProduct } from './aliexpress-product';
 import type { ShopifyProduct } from '../types/shopify';
@@ -66,6 +67,7 @@ export async function fetchAliExpressProductViaApi(productId: string): Promise<S
     signal: AbortSignal.timeout(15000),
   });
 
+  checkAccess(res.status);
   if (!res.ok) {
     throw new Error(`AliExpress API trả về lỗi HTTP ${res.status}.`);
   }
