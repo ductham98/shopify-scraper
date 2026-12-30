@@ -129,7 +129,7 @@ export function generateShopifyProductCsv(products: ShopifyProduct[], config: Ex
     const handle = product.handle || '';
     const title = product.title || '';
     const bodyHtml = product.body_html || '';
-    const vendor = config.vendorOverride ? config.vendorOverride : (product.vendor || '');
+    const vendor = config.vendorOverride?.trim() ? config.vendorOverride.trim() : (product.vendor || '');
     const productType = product.product_type || '';
     
     // In Shopify Product CSV import:

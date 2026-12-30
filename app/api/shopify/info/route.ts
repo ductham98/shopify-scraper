@@ -12,12 +12,14 @@ export async function GET(request: NextRequest) {
 
   try {
     const cleanBase = targetUrl.replace(/\/+$/, '');
-    const testProductsUrl = `${cleanBase}/products.json?limit=1`;
-    const testCollectionsUrl = `${cleanBase}/collections.json?limit=1`;
+    const testProductsUrl = `${cleanBase}/products.json?limit=1&country=US&currency=USD`;
+    const testCollectionsUrl = `${cleanBase}/collections.json?limit=1&country=US&currency=USD`;
 
     const headers = {
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
       'Accept': 'application/json',
+      'Accept-Language': 'en-US,en;q=0.9',
+      'Cookie': 'localization=US; cart_currency=USD',
     };
 
     const [prodRes, colRes] = await Promise.allSettled([

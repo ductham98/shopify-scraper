@@ -21,13 +21,21 @@ export async function GET(request: NextRequest) {
   }
 
   // Security validation: only allow http/https
+  let upstreamUrl: URL;
   try {
-    const parsed = new URL(targetUrl);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    upstreamUrl = new URL(targetUrl);
+    if (upstreamUrl.protocol !== 'http:' && upstreamUrl.protocol !== 'https:') {
       return NextResponse.json(
         { error: 'Chỉ hỗ trợ giao thức HTTP hoặc HTTPS.' },
         { status: 400 }
       );
+    }
+    // Prefer US Shopify Market (USD) when caller has not explicitly set country/currency
+    if (!upstreamUrl.searchParams.has('country')) {
+      upstreamUrl.searchParams.set('country', 'US');
+    }
+    if (!upstreamUrl.searchParams.has('currency')) {
+      upstreamUrl.searchParams.set('currency', 'USD');
     }
   } catch {
     return NextResponse.json(
@@ -42,12 +50,13 @@ export async function GET(request: NextRequest) {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 20000); // 20s abort
 
-    const response = await fetch(targetUrl, {
+    const response = await fetch(upstreamUrl.href, {
       method: 'GET',
       headers: {
         'User-Agent': randomUserAgent,
         'Accept': 'application/json, text/plain, */*',
-        'Accept-Language': 'en-US,en;q=0.9,vi;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9',
+        'Cookie': 'localization=US; cart_currency=USD',
         'Cache-Control': 'no-cache',
         'Pragma': 'no-cache',
       },

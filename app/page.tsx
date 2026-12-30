@@ -2607,6 +2607,34 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                           <option value="800">{t('settings.delay.slow')}</option>
                         </select>
                       </div>
+
+                      <div className="space-y-1">
+                        <label htmlFor="custom-vendor-input" className="text-[11px] font-medium text-zinc-400">{t('settings.vendor.label')}</label>
+                        <Input
+                          id="custom-vendor-input"
+                          type="text"
+                          className="h-8 text-xs bg-zinc-950 border-border"
+                          value={exportConfig.vendorOverride}
+                          onChange={(e) =>
+                            setExportConfig({ ...exportConfig, vendorOverride: e.target.value })
+                          }
+                          placeholder={t('settings.vendor.placeholder')}
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label htmlFor="custom-tag-input" className="text-[11px] font-medium text-zinc-400">{t('settings.custom_tag.label')}</label>
+                        <Input
+                          id="custom-tag-input"
+                          type="text"
+                          className="h-8 text-xs bg-zinc-950 border-border"
+                          value={exportConfig.customTag}
+                          onChange={(e) =>
+                            setExportConfig({ ...exportConfig, customTag: e.target.value })
+                          }
+                          placeholder={t('settings.custom_tag.placeholder')}
+                        />
+                      </div>
                     </div>
 
                     <div className="space-y-1.5 pt-2 border-t border-border/50">
@@ -3148,7 +3176,15 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                                     ) : null}
                                   </div>
                                 </TableCell>
-                                <TableCell className="text-xs text-zinc-400">{prod.vendor || '-'}</TableCell>
+                                <TableCell className="text-xs text-zinc-400">
+                                  {exportConfig.vendorOverride.trim() ? (
+                                    <span className="text-indigo-300 font-medium" title={`Gốc: ${prod.vendor || '-'}`}>
+                                      {exportConfig.vendorOverride.trim()}
+                                    </span>
+                                  ) : (
+                                    prod.vendor || '-'
+                                  )}
+                                </TableCell>
                                 <TableCell>
                                   <span className="font-mono text-[11px] text-zinc-400">
                                     {prod.variants?.length || 1}
@@ -3162,8 +3198,17 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                                     </div>
                                   )}
                                 </TableCell>
-                                <TableCell className="max-w-[140px] text-[10px] text-zinc-500 truncate" title={Array.isArray(prod.tags) ? prod.tags.join(', ') : prod.tags}>
-                                  {Array.isArray(prod.tags) ? prod.tags.join(', ') : prod.tags || '-'}
+                                <TableCell
+                                  className="max-w-[140px] text-[10px] text-zinc-500 truncate"
+                                  title={[
+                                    Array.isArray(prod.tags) ? prod.tags.join(', ') : prod.tags,
+                                    exportConfig.customTag.trim(),
+                                  ].filter(Boolean).join(', ')}
+                                >
+                                  {[
+                                    Array.isArray(prod.tags) ? prod.tags.join(', ') : prod.tags,
+                                    exportConfig.customTag.trim(),
+                                  ].filter(Boolean).join(', ') || '-'}
                                 </TableCell>
                               </TableRow>
                             );
