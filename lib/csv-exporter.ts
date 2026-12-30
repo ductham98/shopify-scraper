@@ -203,13 +203,13 @@ export function generateShopifyProductCsv(products: ShopifyProduct[], config: Ex
 
       // Variant inventory
       const inventoryQty = variant
-        ? (variant.inventory_quantity != null ? String(variant.inventory_quantity) : String(product._aliexpress ? 0 : config.defaultInventoryQty))
+        ? (variant.inventory_quantity != null ? String(variant.inventory_quantity) : String(config.defaultInventoryQty))
         : String(config.defaultInventoryQty);
 
       // Calculate exchange rate for this specific product based on its detected currency
       const productCurrency = product._sourceCurrency || 'USD';
-      const targetCurrency = product._aliexpress ? 'USD' : (config.targetCurrency || 'USD');
-      const productExchangeRate = (!product._aliexpress && (config.targetMarket === 'ORIGINAL' || targetCurrency === 'ORIGINAL'))
+      const targetCurrency = config.targetCurrency || 'USD';
+      const productExchangeRate = (config.targetMarket === 'ORIGINAL' || targetCurrency === 'ORIGINAL')
         ? 1.0
         : (productCurrency === targetCurrency)
           ? 1.0

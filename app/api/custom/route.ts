@@ -72,6 +72,16 @@ export async function GET(request: NextRequest) {
     const base = new URL(normalized);
     const action = query.get('action') || 'discover';
 
+    if (action === 'probe') {
+      const discovered = await discoverCustomStore(base);
+      const isCustom = Boolean(discovered.sitemaps.length || discovered.products.length);
+      return NextResponse.json({
+        isCustom,
+        hasSitemap: discovered.sitemaps.length > 0,
+        productLinks: discovered.products.length,
+      });
+    }
+
     if (action === 'discover') {
       const path = query.get('path') || undefined;
       return NextResponse.json(await discoverCustomStore(base, path));

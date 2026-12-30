@@ -67,7 +67,6 @@ export interface ShopifyProduct {
   _targetCurrency?: string;
   _originalPrice?: string;
   _exchangeRate?: number;
-  _aliexpress?: { url: string; data: Record<string, unknown> };
 }
 
 export interface ShopifyCollection {

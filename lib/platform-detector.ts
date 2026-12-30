@@ -3,7 +3,7 @@
  * Determines whether a store is Shopify, WooCommerce or BigCommerce based on URL and API probing.
  */
 
-export type Platform = 'shopify' | 'bigcommerce' | 'woocommerce' | 'unknown';
+export type Platform = 'shopify' | 'bigcommerce' | 'woocommerce' | 'custom' | 'unknown';
 
 /**
  * Quick heuristic to guess platform from URL without any network requests.
@@ -70,12 +70,33 @@ export async function detectPlatform(baseUrl: string, signal?: AbortSignal): Pro
       return probe.platform;
     }));
     return { platform, confidence: 'high', details: `Public ${platform} data detected` };
-  } catch { /* Every public probe failed, or the input was changed. */ }
+  } catch { /* Standard ecommerce probes failed; check custom website */ }
 
-  // Fall back to medium confidence checks
+  try {
+    const customRes = await fetch(`/api/custom?url=${encodeURIComponent(baseUrl)}&action=probe`, { signal });
+    const customData = await customRes.json().catch(() => ({}));
+    if (customRes.ok && customData.isCustom) {
+      return {
+        platform: 'custom',
+        confidence: 'medium',
+        details: customData.hasSitemap ? 'Website custom (Sitemap XML)' : 'Website custom (HTML / JSON-LD)',
+      };
+    }
+    if (customData.error) {
+      return {
+        platform: 'unknown',
+        confidence: 'low',
+        details: String(customData.error),
+      };
+    }
+  } catch {
+    // Fall back to unknown
+  }
+
+  // Fall back to unknown when no platform could be confirmed
   return {
     platform: 'unknown',
     confidence: 'low',
-    details: 'Không xác định được nền tảng. Thử nhập URL của store chính xác hơn.',
+    details: 'Không xác định được nền tảng hoặc không thể truy cập website.',
   };
 }

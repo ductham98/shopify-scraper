@@ -138,6 +138,15 @@ function decodeHtmlEntities(str: string): string {
     .replace(/&#x([0-9a-fA-F]+);/g, (_, code) => String.fromCharCode(parseInt(code, 16)));
 }
 
+function cleanPriceString(raw: unknown): string {
+  if (raw == null) return '';
+  const text = String(raw).trim();
+  const match = text.match(/\d[\d,]*(?:\.\d+)?/);
+  if (!match) return '';
+  const cleaned = match[0].replace(/,/g, '');
+  return /^\d+(?:\.\d+)?$/.test(cleaned) && Number.isFinite(Number(cleaned)) ? cleaned : '';
+}
+
 function extractJsonLdBlocks(html: string): Record<string, unknown>[] {
   const results: Record<string, unknown>[] = [];
   const regex = /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
@@ -147,12 +156,20 @@ function extractJsonLdBlocks(html: string): Record<string, unknown>[] {
       const parsed = JSON.parse(match[1].trim());
       const items = Array.isArray(parsed) ? parsed : [parsed];
       for (const item of items) {
-        if (item && typeof item === 'object') {
-          const rec = item as Record<string, unknown>;
-          results.push(rec);
-          if (Array.isArray(rec['@graph'])) {
-            for (const node of rec['@graph']) {
-              if (node && typeof node === 'object') results.push(node as Record<string, unknown>);
+        if (!item || typeof item !== 'object') continue;
+        const rec = item as Record<string, unknown>;
+        results.push(rec);
+        if (rec['mainEntity'] && typeof rec['mainEntity'] === 'object') {
+          results.push(rec['mainEntity'] as Record<string, unknown>);
+        }
+        if (Array.isArray(rec['@graph'])) {
+          for (const node of rec['@graph']) {
+            if (node && typeof node === 'object') {
+              const nodeRec = node as Record<string, unknown>;
+              results.push(nodeRec);
+              if (nodeRec['mainEntity'] && typeof nodeRec['mainEntity'] === 'object') {
+                results.push(nodeRec['mainEntity'] as Record<string, unknown>);
+              }
             }
           }
         }
@@ -185,6 +202,92 @@ function extractMetaMap(html: string): Map<string, string> {
     }
   }
   return map;
+}
+
+function extractMicrodata(html: string): {
+  title?: string;
+  price?: string;
+  currency?: string;
+  image?: string;
+  description?: string;
+  sku?: string;
+  brand?: string;
+} {
+  const readProp = (prop: string): string | undefined => {
+    const contentRe = new RegExp(`itemprop\\s*=\\s*["']${prop}["'][^>]*content\\s*=\\s*["']([^"']+)["']`, 'i');
+    const contentFirstRe = new RegExp(`content\\s*=\\s*["']([^"']+)["'][^>]*itemprop\\s*=\\s*["']${prop}["']`, 'i');
+    const m = html.match(contentRe) || html.match(contentFirstRe);
+    if (m?.[1]) return decodeHtmlEntities(m[1].trim());
+    const tagRe = new RegExp(`<([a-z0-9]+)[^>]*itemprop\\s*=\\s*["']${prop}["'][^>]*>([\\s\\S]*?)<\\/\\1>`, 'i');
+    const tm = html.match(tagRe);
+    if (tm?.[2]) {
+      const text = decodeHtmlEntities(tm[2].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim());
+      if (text) return text;
+    }
+    return undefined;
+  };
+
+  const imgMatch = html.match(/itemprop\s*=\s*["']image["'][^>]*(?:src|content|href)\s*=\s*["']([^"']+)["']/i);
+  return {
+    title: readProp('name'),
+    price: cleanPriceString(readProp('price')),
+    currency: readProp('priceCurrency')?.toUpperCase(),
+    image: imgMatch?.[1],
+    description: readProp('description'),
+    sku: readProp('sku'),
+    brand: readProp('brand'),
+  };
+}
+
+function extractFromNextData(html: string): {
+  title?: string;
+  price?: string;
+  currency?: string;
+  images?: string[];
+  description?: string;
+  sku?: string;
+} {
+  const match = html.match(/<script[^>]*id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i);
+  if (!match?.[1]) return {};
+  try {
+    const root = JSON.parse(match[1]) as unknown;
+    const stack: unknown[] = [root];
+    let visited = 0;
+    while (stack.length && visited < 400) {
+      visited++;
+      const node = stack.pop();
+      if (!node || typeof node !== 'object') continue;
+      if (Array.isArray(node)) {
+        for (const item of node) stack.push(item);
+        continue;
+      }
+      const rec = node as Record<string, unknown>;
+      const title = typeof rec.title === 'string' ? rec.title : typeof rec.name === 'string' ? rec.name : '';
+      const rawPrice = rec.price ?? rec.salePrice ?? rec.regularPrice ?? rec.minPrice;
+      const price = cleanPriceString(typeof rawPrice === 'object' && rawPrice ? (rawPrice as Record<string, unknown>).amount ?? (rawPrice as Record<string, unknown>).value : rawPrice);
+      const rawImgs = rec.images ?? rec.image ?? rec.imageUrl ?? rec.thumbnail;
+      if (title && price && rawImgs) {
+        return {
+          title: decodeHtmlEntities(title.trim()),
+          price,
+          currency: typeof rec.currency === 'string' ? rec.currency.toUpperCase() : undefined,
+          images: Array.isArray(rawImgs)
+            ? rawImgs.map((x) => (typeof x === 'string' ? x : typeof x === 'object' && x ? String((x as Record<string, unknown>).url ?? (x as Record<string, unknown>).src ?? '') : '')).filter(Boolean)
+            : typeof rawImgs === 'string'
+              ? [rawImgs]
+              : [],
+          description: typeof rec.description === 'string' ? decodeHtmlEntities(rec.description) : undefined,
+          sku: typeof rec.sku === 'string' ? rec.sku : undefined,
+        };
+      }
+      for (const val of Object.values(rec)) {
+        if (val && typeof val === 'object') stack.push(val);
+      }
+    }
+  } catch {
+    // Ignore malformed __NEXT_DATA__
+  }
+  return {};
 }
 
 function extractCategories(blocks: Record<string, unknown>[], html: string, productTitle: string): string[] {
@@ -256,8 +359,11 @@ function parseOffer(rawOffers: unknown): { price: string; currency: string; inSt
   for (const entry of list) {
     if (!entry || typeof entry !== 'object') continue;
     const o = entry as Record<string, unknown>;
-    const rawPrice = o.price ?? o.lowPrice ?? o.highPrice;
-    const priceStr = rawPrice != null ? String(rawPrice).replace(/[^\d.]/g, '') : '';
+    if (Array.isArray(o.offers) && o.offers.length > 0) {
+      const nested = parseOffer(o.offers);
+      if (nested.price) return nested;
+    }
+    const priceStr = cleanPriceString(o.price ?? o.lowPrice ?? o.highPrice);
     const currency = String(o.priceCurrency || 'USD').toUpperCase();
     const availability = String(o.availability || '');
     const inStock = !availability || availability.includes('InStock') || availability.includes('PreOrder');
@@ -269,6 +375,8 @@ function parseOffer(rawOffers: unknown): { price: string; currency: string; inSt
 export function extractCustomProduct(html: string, targetUrl: string) {
   const blocks = extractJsonLdBlocks(html);
   const meta = extractMetaMap(html);
+  const micro = extractMicrodata(html);
+  const nextData = extractFromNextData(html);
 
   const productGroup = blocks.find((b) => hasType(b, 'ProductGroup'));
   const productBlock = blocks.find((b) => hasType(b, 'Product')) || productGroup;
@@ -286,7 +394,7 @@ export function extractCustomProduct(html: string, targetUrl: string) {
   if (productBlock) {
     title = decodeHtmlEntities(String(productBlock['name'] || ''));
     description = decodeHtmlEntities(String(productBlock['description'] || ''));
-    const brand = productBlock['brand'];
+    const brand = productBlock['brand'] ?? productBlock['manufacturer'];
     brandName = typeof brand === 'string'
       ? decodeHtmlEntities(brand)
       : brand && typeof brand === 'object'
@@ -301,38 +409,59 @@ export function extractCustomProduct(html: string, targetUrl: string) {
     barcode = String(productBlock['gtin13'] || productBlock['gtin12'] || productBlock['mpn'] || '');
   }
 
-  // Fallback / enrich with OpenGraph & standard meta tags
-  if (!title) title = meta.get('og:title') || meta.get('twitter:title') || '';
+  // Fallback chain: Microdata -> __NEXT_DATA__ -> OpenGraph / Twitter / HTML tags
+  if (!title) title = micro.title || nextData.title || meta.get('og:title') || meta.get('twitter:title') || '';
+  if (!title) {
+    const h1 = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
+    if (h1) title = decodeHtmlEntities(h1[1].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim());
+  }
   if (!title) {
     const titleTag = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
     if (titleTag) title = decodeHtmlEntities(titleTag[1].trim());
   }
+
   if (!description) {
-    description = meta.get('og:description') || meta.get('description') || '';
+    description = micro.description || nextData.description || meta.get('og:description') || meta.get('description') || '';
   }
   if (!images.length) {
     images = normalizeImageUrls(
-      [meta.get('og:image'), meta.get('og:image:secure_url'), meta.get('twitter:image')].filter(Boolean),
+      [
+        micro.image,
+        ...(nextData.images || []),
+        meta.get('og:image'),
+        meta.get('og:image:secure_url'),
+        meta.get('twitter:image'),
+      ].filter(Boolean),
       targetUrl
     );
   }
   if (!price) {
-    const metaPrice = meta.get('product:price:amount') || meta.get('og:price:amount') || '';
-    price = metaPrice.replace(/[^\d.]/g, '');
-    currency = (meta.get('product:price:currency') || meta.get('og:price:currency') || currency || 'USD').toUpperCase();
+    const twitterPrice = /price/i.test(meta.get('twitter:label1') || '') ? meta.get('twitter:data1') : '';
+    const metaPrice = meta.get('product:price:amount') || meta.get('og:price:amount') || twitterPrice || '';
+    price = micro.price || nextData.price || cleanPriceString(metaPrice);
+    currency = (
+      meta.get('product:price:currency') ||
+      meta.get('og:price:currency') ||
+      micro.currency ||
+      nextData.currency ||
+      currency ||
+      'USD'
+    ).toUpperCase();
   }
   if (!brandName) {
-    brandName = meta.get('product:brand') || meta.get('og:site_name') || '';
+    brandName = micro.brand || meta.get('product:brand') || meta.get('og:site_name') || '';
+  }
+  if (!sku && (micro.sku || nextData.sku)) {
+    sku = micro.sku || nextData.sku || '';
   }
 
   if (!title || (!price && !productBlock)) {
-    throw new CustomScrapeError('Không tìm thấy dữ liệu sản phẩm (JSON-LD hoặc OpenGraph/Meta) trên trang này.');
+    throw new CustomScrapeError('Không tìm thấy dữ liệu sản phẩm (JSON-LD, Microdata, __NEXT_DATA__ hoặc OpenGraph) trên trang này.');
   }
 
   const handle = new URL(targetUrl).pathname.replace(/^\/|\/$/g, '').toLowerCase() || 'product';
   const categories = extractCategories(blocks, html, title);
 
-  // Support ProductGroup variants if present
   const variants: Record<string, unknown>[] = [];
   const options: Record<string, unknown>[] = [];
   if (productGroup && Array.isArray(productGroup['hasVariant']) && productGroup['hasVariant'].length > 0) {
@@ -358,7 +487,7 @@ export function extractCustomProduct(html: string, targetUrl: string) {
         barcode: String(v['gtin13'] || v['gtin12'] || ''),
       });
     });
-    if (options.length === 0 && optionValues.length > 0) {
+    if (optionValues.length > 0) {
       options.push({ id: 1, name: 'Option', position: 1, values: optionValues });
     }
   }
@@ -406,7 +535,7 @@ export function extractCustomProduct(html: string, targetUrl: string) {
   };
 }
 
-const SKIP_PATH_PATTERN = /^\/$|\/(?:cart|checkout|account|login|register|signup|signin|search|contact|about|privacy|terms|policy|faq|blog|news|articles?|wishlist|compare)(?:\/|$)/i;
+const SKIP_PATH_PATTERN = /^\/$|\/(?:cart|checkout|account|login|register|signup|signin|search|contact|about|privacy|terms|policy|faq|blog|news|articles?|wishlist|compare|tag|author|cdn-cgi)(?:\/|$)/i;
 
 export function parseCustomDiscovery(text: string, inputUrl: string) {
   const base = new URL(inputUrl);
@@ -447,8 +576,16 @@ export function parseCustomDiscovery(text: string, inputUrl: string) {
   }
 
   // 2. HTML Category / Listing page
-  const products: string[] = [];
+  const primaryProducts: string[] = [];
+  const fallbackProducts: string[] = [];
   const next: string[] = [];
+
+  // Check <link rel="next" href="..."> in <head>
+  const headNext = text.match(/<link\b[^>]*rel\s*=\s*["']next["'][^>]*href\s*=\s*["']([^"']+)["']/i);
+  if (headNext?.[1] && sameHost(headNext[1])) {
+    next.push(new URL(decodeHtmlEntities(headNext[1]), inputUrl).href);
+  }
+
   const anchorRegex = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
   let match;
   while ((match = anchorRegex.exec(text)) !== null) {
@@ -469,31 +606,39 @@ export function parseCustomDiscovery(text: string, inputUrl: string) {
 
     const relMatch = attrs.match(/rel\s*=\s*["']([^"']+)["']/i);
     const classMatch = attrs.match(/class\s*=\s*["']([^"']+)["']/i);
+    const ariaMatch = attrs.match(/aria-label\s*=\s*["']([^"']+)["']/i);
     const rel = relMatch?.[1] || '';
     const cls = classMatch?.[1] || '';
+    const aria = ariaMatch?.[1] || '';
 
-    if (/\bnext\b/i.test(rel) || /\bnext\b/i.test(cls)) {
+    if (/\bnext\b/i.test(rel) || /\bnext\b/i.test(cls) || /\bnext\b/i.test(aria)) {
       if (!next.includes(resolved.href)) next.push(resolved.href);
       continue;
     }
 
     if (SKIP_PATH_PATTERN.test(resolved.pathname)) continue;
-    if (/\.(?:jpg|jpeg|png|webp|gif|svg|pdf|css|js)$/i.test(resolved.pathname)) continue;
+    if (/\.(?:jpg|jpeg|png|webp|gif|svg|pdf|css|js|xml)$/i.test(resolved.pathname)) continue;
 
-    // Heuristic: links with product-like paths OR containing an image / product card class
     const looksLikeProduct =
-      /\/(?:product|products|item|items|p|dp|shop)\//i.test(resolved.pathname) ||
+      /\/(?:product|products|item|items|p|dp|shop|san-pham)\//i.test(resolved.pathname) ||
       /<img\b/i.test(inner) ||
       /product/i.test(cls);
 
-    if (looksLikeProduct && !products.includes(resolved.href)) {
-      products.push(resolved.href);
+    if (looksLikeProduct) {
+      if (!primaryProducts.includes(resolved.href)) primaryProducts.push(resolved.href);
+    } else if (
+      resolved.pathname.length > 3 &&
+      !/^\/(?:category|categories|collection|collections|danh-muc)\/?$/i.test(resolved.pathname) &&
+      !resolved.search.includes('sort=') &&
+      !fallbackProducts.includes(resolved.href)
+    ) {
+      fallbackProducts.push(resolved.href);
     }
   }
 
   return {
     sitemaps: [] as string[],
-    products,
+    products: primaryProducts.length ? primaryProducts : fallbackProducts,
     next,
   };
 }
