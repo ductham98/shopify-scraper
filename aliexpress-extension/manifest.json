@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "AliExpress · Xuất sản phẩm",
+  "version": "1.0.0",
+  "description": "Lưu thông tin sản phẩm từ tab AliExpress đang mở thành tệp JSON.",
+  "permissions": ["activeTab", "scripting"],
+  "action": {"default_popup": "popup.html"}
+}

@@ -59,7 +59,7 @@ import {
   generateShopifyCollectionCsv,
   generateCollectionProductMappingCsv,
 } from '../lib/csv-exporter';
-import { guessPlatformFromUrl, type Platform } from '../lib/platform-detector';
+import { guessPlatformFromUrl, detectPlatform, type Platform } from '../lib/platform-detector';
 import {
   TARGET_MARKETS,
   SOURCE_CURRENCIES,
@@ -89,20 +89,16 @@ import {
 } from '../components/ui/table';
 import { LanguageProvider, useTranslation, LanguageSwitcher } from '../lib/i18n';
 
-const ALIEXPRESS_SAMPLE_URL = 'https://vi.aliexpress.com/item/1005013393438304.html';
-
 function ScraperApp() {
   const { t } = useTranslation();
 
   // Input & Configuration state
-  const [inputMode, setInputMode] = useState<'store' | 'urls' | 'aliexpress'>('store');
+  const [inputMode, setInputMode] = useState<'store' | 'urls'>('store');
   const [urlInput, setUrlInput] = useState('');
   const [productUrls, setProductUrls] = useState('');
-  const [aliExpressUrls, setAliExpressUrls] = useState('');
-  const isAliExpressMode = inputMode === 'aliexpress';
   const isProductLinksMode = inputMode !== 'store';
-  const productUrlsText = isAliExpressMode ? aliExpressUrls : productUrls;
-  const setProductUrlsText = isAliExpressMode ? setAliExpressUrls : setProductUrls;
+  const productUrlsText = productUrls;
+  const setProductUrlsText = setProductUrls;
   const [collectionHandle, setCollectionHandle] = useState<string>('');
   const [isAdvancedOpen, setIsAdvancedOpen] = useState(false);
 
@@ -116,6 +112,7 @@ function ScraperApp() {
 
   // Platform detection
   const [detectedPlatform, setDetectedPlatform] = useState<Platform>('unknown');
+  const [platformDetails, setPlatformDetails] = useState<string>('');
   const [isDetectingPlatform, setIsDetectingPlatform] = useState(false);
   const detectionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -184,14 +181,9 @@ function ScraperApp() {
     const valid: ReturnType<typeof parseProductUrl>[] = [];
     const invalid: string[] = [];
 
-    const seenAliIds = new Set<string>();
     for (const line of rawLines) {
       const parsed = parseProductUrl(line);
-      if (parsed.isValid && (!isAliExpressMode || parsed.aliExpressProductId)) {
-        if (parsed.aliExpressProductId) {
-          if (seenAliIds.has(parsed.aliExpressProductId)) continue;
-          seenAliIds.add(parsed.aliExpressProductId);
-        }
+      if (parsed.isValid) {
         valid.push(parsed);
       } else {
         invalid.push(line);
@@ -203,7 +195,7 @@ function ScraperApp() {
       valid,
       invalid,
     };
-  }, [isAliExpressMode, productUrlsText]);
+  }, [productUrlsText]);
 
   // Determine target currency from targetMarket
   const effectiveTargetCurrency = useMemo(() => {
@@ -228,6 +220,7 @@ function ScraperApp() {
 
     if (isProductLinksMode || !urlInput.trim()) {
       setDetectedPlatform('unknown');
+      setPlatformDetails('');
       setIsDetectingPlatform(false);
       return;
     }
@@ -236,6 +229,7 @@ function ScraperApp() {
     const guess = guessPlatformFromUrl(urlInput);
     if (guess !== 'unknown') {
       setDetectedPlatform(guess);
+      setPlatformDetails('');
       setIsDetectingPlatform(false);
       return;
     }
@@ -244,54 +238,34 @@ function ScraperApp() {
     const parsed = parseShopifyUrl(urlInput);
     if (!parsed.isValid || !parsed.baseUrl) {
       setDetectedPlatform('unknown');
+      setPlatformDetails('');
       return;
     }
 
     setIsDetectingPlatform(true);
     setDetectedPlatform('unknown');
+    setPlatformDetails('');
 
+    const controller = new AbortController();
     detectionTimer.current = setTimeout(async () => {
-      const base = parsed.baseUrl;
       try {
-        const [shopifyRes, bcRes] = await Promise.allSettled([
-          fetch(`/api/shopify/proxy?url=${encodeURIComponent(`${base}/products.json?limit=1`)}`, { signal: AbortSignal.timeout(8000) }),
-          fetch(`/api/bigcommerce/sitemap?url=${encodeURIComponent(base)}&type=index`, { signal: AbortSignal.timeout(8000) }),
-        ]);
-
-        // Check Shopify first
-        if (shopifyRes.status === 'fulfilled' && shopifyRes.value.ok) {
-          try {
-            const data = await shopifyRes.value.json();
-            if (data.products && Array.isArray(data.products)) {
-              setDetectedPlatform('shopify');
-              setIsDetectingPlatform(false);
-              return;
-            }
-          } catch { /* ignore */ }
+        const result = await detectPlatform(urlInput, AbortSignal.any([controller.signal, AbortSignal.timeout(25000)]));
+        if (!controller.signal.aborted) {
+          setDetectedPlatform(result.platform);
+          setPlatformDetails(result.details);
         }
-
-        // Check BigCommerce
-        if (bcRes.status === 'fulfilled' && bcRes.value.ok) {
-          try {
-            const data = await bcRes.value.json();
-            if (data.isBigCommerce || (data.sitemapTypes && data.sitemapTypes.length > 0)) {
-              setDetectedPlatform('bigcommerce');
-              setIsDetectingPlatform(false);
-              return;
-            }
-          } catch { /* ignore */ }
-        }
-
-        // Still unknown after probing
-        setDetectedPlatform('unknown');
       } catch {
-        setDetectedPlatform('unknown');
+        if (!controller.signal.aborted) {
+          setDetectedPlatform('unknown');
+          setPlatformDetails('');
+        }
       } finally {
-        setIsDetectingPlatform(false);
+        if (!controller.signal.aborted) setIsDetectingPlatform(false);
       }
     }, 600);
 
     return () => {
+      controller.abort();
       if (detectionTimer.current) clearTimeout(detectionTimer.current);
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -299,12 +273,10 @@ function ScraperApp() {
 
   // Sync auto-detected collection handle
   const handleUrlChange = (value: string) => {
-    if (parseProductUrl(value).aliExpressProductId) {
-      setAliExpressUrls(value.trim());
-      setInputMode('aliexpress');
-      return;
-    }
     setUrlInput(value);
+    setDiscoveredCollections([]);
+    setSelectedCollectionHandles([]);
+    setCollectionMode('all');
     setBcProductUrls([]);
     setBcCategoryUrls([]);
     const parsed = parseShopifyUrl(value);
@@ -621,10 +593,302 @@ function ScraperApp() {
     setIsCrawling(false);
   };
 
+  const wooRequest = async (params: Record<string, string>) => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const response = await fetch(`/api/woocommerce?${new URLSearchParams({ url: urlInput, ...params })}`, { signal: AbortSignal.timeout(60000) });
+      const data = await response.json();
+      if (response.ok) return data;
+      if ((response.status === 429 || response.status >= 500) && attempt < 2 && !isStopRequested.current) {
+        addLog(`[WooCommerce] HTTP ${response.status}, thử lại sau ${2 ** (attempt + 1)} giây...`);
+        await sleep(1000 * 2 ** (attempt + 1));
+        continue;
+      }
+      throw new Error(data.error || `WooCommerce HTTP ${response.status}`);
+    }
+    throw new Error('Không đọc được dữ liệu WooCommerce.');
+  };
+
+  const scanWooCategories = async () => {
+    const found: ShopifyCollection[] = [];
+    let page = 1;
+    while (true) {
+      const data = await wooRequest({ action: 'categories', page: String(page++) });
+      found.push(...data.collections);
+      if (!data.hasMore) break;
+    }
+    setDiscoveredCollections(found);
+    setCollections(found);
+    if (parsedUrl.type === 'collection' && parsedUrl.collectionHandle && found.some((c) => c.handle === parsedUrl.collectionHandle)) {
+      setSelectedCollectionHandles([parsedUrl.collectionHandle]);
+    } else {
+      setSelectedCollectionHandles(found.map((c) => c.handle));
+    }
+    return found;
+  };
+
+  const handleStartWooCrawl = async () => {
+    if (!parsedUrl.isValid) return;
+    if (collectionMode === 'custom' && !selectedCollectionHandles.length) {
+      alert(t('alert.select_one_collection'));
+      return;
+    }
+    setIsCrawling(true);
+    isStopRequested.current = false;
+    setProducts([]); setFailedUrls([]); setCollections([]); setLogs([]);
+    setCurrentPage(0); setCurrentCollectionProgress(''); setActiveTab('products');
+    const loaded = new Map<string, ShopifyProduct>();
+    const failed: FailedUrlItem[] = [];
+    const rates = new Map<string, number>();
+    let fatalError = '';
+    let categoryList: ShopifyCollection[] = collectionMode === 'custom' ? [...discoveredCollections] : [];
+    try {
+      addLog(`[WooCommerce] Bắt đầu cào store ${urlInput}`);
+      if (fetchCollectionsAlso && collectionMode === 'all') {
+        try { categoryList = await scanWooCategories(); }
+        catch (error) { addLog(`[WooCommerce] Không tải được danh mục: ${error instanceof Error ? error.message : String(error)}`); }
+      }
+      let page = 1;
+      let processed = 0;
+      const limit = typeof maxProductsLimit === 'number' ? maxProductsLimit : Infinity;
+      const visited = new Set<string>();
+      const loadProduct = async (item: { id?: number; url: string; title?: string }, source = 'store-api') => {
+        if (visited.has(item.url) || isStopRequested.current || processed >= limit) return;
+        visited.add(item.url);
+        processed++;
+        setCurrentCollectionProgress(`${processed}`);
+        setProgressStatus(`[WooCommerce] Đang tải sản phẩm ${processed}...`);
+        try {
+          const detail = await wooRequest({ action: 'product', ...(item.id ? { id: String(item.id) } : {}), productUrl: item.url, source });
+          if (isStopRequested.current) return;
+          const product = detail.product as ShopifyProduct;
+          if (source === 'html' && collectionMode === 'custom') {
+            const selectedTitles = discoveredCollections.filter((c) => selectedCollectionHandles.includes(c.handle)).map((c) => c.title);
+            if (selectedTitles.length > 0 && !product.collections?.some((title) => selectedTitles.includes(title))) return;
+          }
+          const currency = product._sourceCurrency || 'USD';
+          const pair = `${currency}->${effectiveTargetCurrency}`;
+          let rate = 1;
+          if (effectiveTargetCurrency !== 'ORIGINAL' && currency !== effectiveTargetCurrency) {
+            rate = rates.get(pair) || await fetchLiveWiseRate(currency, effectiveTargetCurrency);
+            rates.set(pair, rate);
+          }
+          product._exchangeRate = rate;
+          product._targetCurrency = effectiveTargetCurrency;
+          product._originalPrice = product.variants[0]?.price;
+          const custom = exportConfig.targetCollection?.trim();
+          if (custom) product.collections = Array.from(new Set([...(product.collections || []), custom]));
+          loaded.set(String(product.id), product);
+          setProducts(Array.from(loaded.values()));
+          addLog(`✓ [WooCommerce] ${processed}: ${product.title} (${product.variants.length} biến thể, ${product.images.length} ảnh)`);
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : String(error);
+          failed.push({ index: processed, url: item.url, reason });
+          setFailedUrls([...failed]);
+          addLog(`[WooCommerce] Bỏ qua ${item.title || item.url}: ${reason}`);
+        }
+        if (requestDelay && !isStopRequested.current) await sleep(requestDelay);
+      };
+      const wooCategoryParam = collectionMode === 'custom'
+        ? selectedCollectionHandles
+            .map((handle) => {
+              const matched = discoveredCollections.find((c) => c.handle === handle);
+              return matched && /^\d+$/.test(String(matched.id)) ? String(matched.id) : handle;
+            })
+            .join(',')
+        : '';
+      try {
+        while (!isStopRequested.current && processed < limit) {
+          setProgressStatus(`[WooCommerce] Đang tải trang ${page}...`);
+          const data = await wooRequest({ action: 'catalog', page: String(page), ...(wooCategoryParam ? { category: wooCategoryParam } : {}) });
+          const batch = data.products as { id: number; url: string; title: string }[];
+          if (!batch.length) break;
+          setCurrentPage(page);
+          for (const item of batch) await loadProduct(item);
+          if (!data.hasMore) break;
+          page++;
+        }
+      } catch (error) {
+        // Keep successfully loaded API products when a later page fails; fallback discovery deduplicates URLs.
+        addLog(`[WooCommerce] Chuyển sang sitemap/trang sản phẩm: ${error instanceof Error ? error.message : String(error)}`);
+        const queue: (string | undefined)[] = [collectionMode === 'custom' && parsedUrl.type === 'collection' ? urlInput : undefined];
+        const seenPages = new Set<string>();
+        let triedShop = false;
+        let discoveryErrors = 0;
+        while (queue.length && !isStopRequested.current && processed < limit) {
+          const path = queue.shift();
+          if (path && seenPages.has(path)) continue;
+          if (path) seenPages.add(path);
+          try {
+            const discovery = await wooRequest({ action: 'discover', ...(path ? { path } : {}) });
+            queue.push(...discovery.sitemaps, ...discovery.next);
+            for (const url of discovery.products as string[]) await loadProduct({ url }, 'html');
+            setCurrentPage(seenPages.size);
+            if (!queue.length && !visited.size && !triedShop) {
+              triedShop = true;
+              queue.push(new URL('shop/', `${urlInput.replace(/\/+$/, '')}/`).href);
+            }
+          } catch (error) {
+            discoveryErrors++;
+            addLog(`[WooCommerce] Không đọc được sitemap ${path || urlInput}: ${error instanceof Error ? error.message : String(error)}`);
+          }
+        }
+        if (discoveryErrors) throw new Error(`${discoveryErrors} trang sitemap không tải được; kết quả có thể chưa đầy đủ.`);
+        if (!visited.size && !isStopRequested.current) throw new Error('Không tìm thấy sản phẩm công khai qua API, sitemap hoặc trang shop.');
+      }
+    } catch (error) {
+      fatalError = error instanceof Error ? error.message : String(error);
+      addLog(`[WooCommerce] Lỗi: ${fatalError}`);
+    } finally {
+      // Include discovered product categories even when category scanning was disabled/unavailable.
+      const titles = new Set(Array.from(loaded.values()).flatMap((p) => p.collections || []));
+      for (const title of Array.from(titles)) {
+        if (!categoryList.some((c) => c.title === title)) categoryList.push({ id: `woo-category-${title}`, title, handle: title.toLowerCase().replace(/[^a-z0-9]+/g, '-') });
+      }
+      setDiscoveredCollections(categoryList);
+      setCollections(categoryList);
+      const status = fatalError ? `Lỗi: ${fatalError}` : isStopRequested.current ? 'Đã dừng' : 'Hoàn tất';
+      setProgressStatus(`[WooCommerce] ${status}. ${loaded.size} sản phẩm, ${failed.length} lỗi.`);
+      addLog(`[WooCommerce] ${status}. ${loaded.size} sản phẩm, ${failed.length} lỗi.`);
+      setIsCrawling(false);
+    }
+  };
+
+  const handleStartCustomCrawl = async () => {
+    if (!parsedUrl.isValid) return;
+    setIsCrawling(true);
+    isStopRequested.current = false;
+    setProducts([]);
+    setFailedUrls([]);
+    setCollections([]);
+    setLogs([]);
+    setCurrentPage(0);
+    setCurrentCollectionProgress('');
+    setActiveTab('products');
+
+    const loaded = new Map<string, ShopifyProduct>();
+    const failed: FailedUrlItem[] = [];
+    const rates = new Map<string, number>();
+    const categoryList: ShopifyCollection[] = [];
+    let fatalError = '';
+
+    try {
+      const startFromCategoryPage = collectionMode === 'custom';
+      addLog(`[Custom Web] Bắt đầu cào ${startFromCategoryPage ? `trang danh mục ${urlInput}` : `toàn bộ store ${parsedUrl.baseUrl}`}...`);
+
+      const queue: (string | undefined)[] = [startFromCategoryPage ? urlInput : undefined];
+      const seenPages = new Set<string>();
+      const visitedProducts = new Set<string>();
+      const limit = typeof maxProductsLimit === 'number' ? maxProductsLimit : Infinity;
+      let processed = 0;
+
+      while (queue.length > 0 && !isStopRequested.current && processed < limit) {
+        const path = queue.shift();
+        if (path && seenPages.has(path)) continue;
+        if (path) seenPages.add(path);
+
+        setProgressStatus(`[Custom Web] Đang quét ${path ? `trang ${seenPages.size}` : 'sitemap/trang chủ'}...`);
+        const discRes = await fetch(
+          `/api/custom?${new URLSearchParams({ url: urlInput, action: 'discover', ...(path ? { path } : {}) })}`,
+          { signal: AbortSignal.timeout(30000) }
+        );
+        const discData = await discRes.json();
+        if (!discRes.ok) {
+          throw new Error(discData.error || `Không quét được ${path || urlInput} (HTTP ${discRes.status})`);
+        }
+
+        if (Array.isArray(discData.sitemaps)) queue.push(...discData.sitemaps);
+        if (Array.isArray(discData.next)) queue.push(...discData.next);
+        setCurrentPage(seenPages.size || 1);
+
+        const productLinks = Array.isArray(discData.products) ? (discData.products as string[]) : [];
+        for (const productUrl of productLinks) {
+          if (visitedProducts.has(productUrl) || isStopRequested.current || processed >= limit) continue;
+          visitedProducts.add(productUrl);
+          processed++;
+          setCurrentCollectionProgress(`${processed}`);
+          setProgressStatus(`[Custom Web] Đang tải sản phẩm ${processed}...`);
+
+          try {
+            const prodRes = await fetch(
+              `/api/custom?${new URLSearchParams({ url: urlInput, action: 'product', productUrl })}`,
+              { signal: AbortSignal.timeout(30000) }
+            );
+            const prodData = await prodRes.json();
+            if (!prodRes.ok || !prodData.product) {
+              throw new Error(prodData.error || `HTTP ${prodRes.status}`);
+            }
+            if (isStopRequested.current) break;
+
+            const product = prodData.product as ShopifyProduct & { _currency?: string };
+            const currency = product._currency || product._sourceCurrency || 'USD';
+            const pair = `${currency}->${effectiveTargetCurrency}`;
+            let rate = 1;
+            if (effectiveTargetCurrency !== 'ORIGINAL' && currency !== effectiveTargetCurrency) {
+              rate = rates.get(pair) || await fetchLiveWiseRate(currency, effectiveTargetCurrency);
+              rates.set(pair, rate);
+            }
+            product._exchangeRate = rate;
+            product._targetCurrency = effectiveTargetCurrency;
+            product._originalPrice = product.variants[0]?.price;
+
+            const custom = exportConfig.targetCollection?.trim();
+            if (custom) product.collections = Array.from(new Set([...(product.collections || []), custom]));
+
+            loaded.set(String(product.id || productUrl), product);
+            setProducts(Array.from(loaded.values()));
+            addLog(`✓ [Custom Web] ${processed}: ${product.title} (${product.variants.length} biến thể, ${product.images.length} ảnh)`);
+          } catch (err) {
+            const reason = err instanceof Error ? err.message : String(err);
+            failed.push({ index: processed, url: productUrl, reason });
+            setFailedUrls([...failed]);
+            addLog(`[Custom Web] Bỏ qua ${productUrl}: ${reason}`);
+          }
+
+          if (requestDelay && !isStopRequested.current) await sleep(requestDelay);
+        }
+      }
+
+      if (!visitedProducts.size && !isStopRequested.current) {
+        throw new Error('Không tìm thấy link sản phẩm nào từ sitemap hoặc trang đã nhập.');
+      }
+    } catch (error) {
+      fatalError = error instanceof Error ? error.message : String(error);
+      addLog(`[Custom Web] Lỗi: ${fatalError}`);
+    } finally {
+      const titles = new Set(Array.from(loaded.values()).flatMap((p) => p.collections || []));
+      for (const title of Array.from(titles)) {
+        if (!categoryList.some((c) => c.title === title)) {
+          categoryList.push({
+            id: `custom-category-${title}`,
+            title,
+            handle: title.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+          });
+        }
+      }
+      setDiscoveredCollections(categoryList);
+      setCollections(categoryList);
+      const status = fatalError ? `Lỗi: ${fatalError}` : isStopRequested.current ? 'Đã dừng' : 'Hoàn tất';
+      setProgressStatus(`[Custom Web] ${status}. ${loaded.size} sản phẩm, ${failed.length} lỗi.`);
+      addLog(`[Custom Web] ${status}. ${loaded.size} sản phẩm, ${failed.length} lỗi.`);
+      setIsCrawling(false);
+    }
+  };
+
   // Scan Store Collections
   const handleScanCollections = async () => {
     if (!parsedUrl.isValid) {
       alert(parsedUrl.errorMessage || t('alert.invalid_url'));
+      return;
+    }
+
+    if (detectedPlatform === 'woocommerce') {
+      setIsScanningCollections(true);
+      try {
+        const found = await scanWooCategories();
+        addLog(`[WooCommerce] Đã tìm thấy ${found.length} danh mục.`);
+      } catch (error) {
+        addLog(`[WooCommerce] ${error instanceof Error ? error.message : String(error)}`);
+      } finally { setIsScanningCollections(false); }
       return;
     }
 
@@ -1020,10 +1284,6 @@ function ScraperApp() {
   };
 
   const handleLoadSampleUrls = () => {
-    if (isAliExpressMode) {
-      setAliExpressUrls(ALIEXPRESS_SAMPLE_URL);
-      return;
-    }
     const samples = [
       'https://allbirds.co.uk/products/mens-tree-runners',
       'https://allbirds.com/products/mens-tree-dasher-2',
@@ -1062,7 +1322,7 @@ function ScraperApp() {
         failedUrlsList.push({
           index: totalToCrawl + invIdx + 1,
           url: inv,
-          reason: isAliExpressMode ? t('urls.aliexpress_product_link') : 'Định dạng URL không hợp lệ (thiếu http/https hoặc tên miền)',
+          reason: 'Định dạng URL không hợp lệ (thiếu http/https hoặc tên miền)',
         });
       });
       setFailedUrls([...failedUrlsList]);
@@ -1075,7 +1335,6 @@ function ScraperApp() {
 
     const loadedProductsMap = new Map<string, ShopifyProduct>();
     const sessionWiseRates = new Map<string, number>();
-    let aliPause = '';
     let errorCount = 0;
 
     for (let i = 0; i < totalToCrawl; i++) {
@@ -1108,27 +1367,8 @@ function ScraperApp() {
         let detectedCurrency = 'USD';
 
         // Detect currency from URL pattern (domain, subdomains, path, query param)
-        const urlCurrency = item.isAliExpress ? 'USD' : detectCurrencyFromUrl(item.normalizedUrl);
-        if (item.isAliExpress) {
-          if (aliPause) throw new Error(aliPause);
-          if (!item.aliExpressProductId) throw new Error(t('urls.aliexpress_product_link'));
-          const query = new URLSearchParams({
-            id: item.aliExpressProductId,
-            host: new URL(item.baseUrl).hostname,
-          });
-          const response = await fetch(`/api/aliexpress/product?${query}`, {
-            signal: AbortSignal.timeout(85000),
-          });
-          if ([401, 403, 429].includes(response.status)) {
-            aliPause = 'Tạm dừng AliExpress trong đợt này (HTTP ' + response.status + ').';
-          }
-          const data = await response.json().catch(() => ({}));
-          if (data.pauseAliExpress && data.error) aliPause = data.error;
-          if (aliPause) throw new Error(aliPause);
-          if (!response.ok || !data.product) throw new Error(data.error || `AliExpress HTTP ${response.status}`);
-          product = data.product as ShopifyProduct;
-          detectedCurrency = product._sourceCurrency || 'USD';
-        } else if (urlCurrency !== 'USD') {
+        const urlCurrency = detectCurrencyFromUrl(item.normalizedUrl);
+        if (urlCurrency !== 'USD') {
           detectedCurrency = urlCurrency;
         } else if (item.isShopifyPattern) {
           try {
@@ -1136,6 +1376,26 @@ function ScraperApp() {
             if (probed) detectedCurrency = probed;
           } catch {
             // Non-blocking probe
+          }
+        }
+
+        if (!product && /\/product\//i.test(new URL(item.normalizedUrl).pathname)) {
+          const response = await fetch(`/api/woocommerce?${new URLSearchParams({ url: item.normalizedUrl, action: 'product' })}`, { signal: AbortSignal.timeout(60000) });
+          const data = await response.json();
+          if (!response.ok || !data.product) throw new Error(data.error || 'Không đọc được sản phẩm WooCommerce.');
+          product = data.product as ShopifyProduct;
+          detectedCurrency = product._sourceCurrency || 'USD';
+        }
+
+        if (!product && !item.isShopifyPattern) {
+          const probe = await fetch(`/api/woocommerce?${new URLSearchParams({ url: item.baseUrl, action: 'probe' })}`, { signal: AbortSignal.timeout(60000) });
+          const result = await probe.json().catch(() => ({}));
+          if (probe.ok && result.isWooCommerce) {
+            const response = await fetch(`/api/woocommerce?${new URLSearchParams({ url: item.normalizedUrl, action: 'product' })}`, { signal: AbortSignal.timeout(60000) });
+            const data = await response.json();
+            if (!response.ok || !data.product) throw new Error(data.error || 'Không đọc được biến thể WooCommerce.');
+            product = data.product as ShopifyProduct;
+            detectedCurrency = product._sourceCurrency || 'USD';
           }
         }
 
@@ -1156,6 +1416,26 @@ function ScraperApp() {
             }
           } catch {
             // Non-blocking
+          }
+
+          if (!product) {
+            try {
+              const customRes = await fetch(
+                `/api/custom?${new URLSearchParams({ url: item.normalizedUrl, action: 'product' })}`,
+                { signal: AbortSignal.timeout(15000) }
+              );
+              if (customRes.ok) {
+                const customData = await customRes.json();
+                if (customData.product) {
+                  product = customData.product as ShopifyProduct;
+                  if (customData.product._currency) {
+                    detectedCurrency = customData.product._currency;
+                  }
+                }
+              }
+            } catch {
+              // Non-blocking
+            }
           }
 
           if (!product) {
@@ -1255,7 +1535,7 @@ function ScraperApp() {
         }
 
         // Calculate product-specific live exchange rate from Wise
-        const productTargetCurrency = item.isAliExpress ? 'USD' : effectiveTargetCurrency;
+        const productTargetCurrency = effectiveTargetCurrency;
         let productRate = 1.0;
         if (productTargetCurrency !== 'ORIGINAL') {
           if (detectedCurrency === productTargetCurrency) {
@@ -1363,12 +1643,8 @@ function ScraperApp() {
   const handleLoadFailedUrlsToInput = () => {
     if (failedUrls.length === 0) return;
     const text = failedUrls.map((f) => f.url).join('\n');
-    if (isAliExpressMode) {
-      setAliExpressUrls(text);
-    } else {
-      setProductUrls(text);
-      setInputMode('urls');
-    }
+    setProductUrls(text);
+    setInputMode('urls');
     addLog(`Đã tải lại ${failedUrls.length} URL lỗi vào ô nhập liệu để sẵn sàng cào lại.`);
   };
 
@@ -1650,7 +1926,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                       01
                     </span>
                     <CardTitle className="text-sm font-semibold text-zinc-100">
-                      {t(isAliExpressMode ? 'mode.aliexpress' : 'card1.title')}
+                      {t('card1.title')}
                     </CardTitle>
                   </div>
                   {!isProductLinksMode && parsedUrl.isValid && (
@@ -1660,13 +1936,13 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                   )}
                 </div>
                 <CardDescription className="text-xs text-zinc-400 mt-1">
-                  {t(isAliExpressMode ? 'input.aliexpress.help' : 'card1.desc')}
+                  {t('card1.desc')}
                 </CardDescription>
               </CardHeader>
 
               <CardContent className="p-5 space-y-4">
                 {/* Input Mode Selector */}
-                <div className="grid grid-cols-3 gap-1.5 bg-zinc-950 p-1 rounded-md border border-zinc-800">
+                <div className="grid grid-cols-2 gap-1.5 bg-zinc-950 p-1 rounded-md border border-zinc-800">
                   <button
                     type="button"
                     className={`py-1.5 px-2.5 text-xs font-medium rounded transition-colors flex items-center justify-center gap-1.5 ${
@@ -1694,18 +1970,6 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                   >
                     <Link2 className="h-3.5 w-3.5" />
                     <span>{t('mode.urls')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`py-1.5 px-2.5 text-xs font-medium rounded transition-colors flex items-center justify-center ${isAliExpressMode
-                      ? 'bg-zinc-200 text-zinc-950 font-semibold shadow-sm'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                    }`}
-                    aria-pressed={isAliExpressMode}
-                    onClick={() => setInputMode('aliexpress')}
-                    disabled={isCrawling}
-                  >
-                    {t('mode.aliexpress')}
                   </button>
                 </div>
 
@@ -1758,7 +2022,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                     <textarea
                       id="product-urls-textarea"
                       rows={8}
-                      placeholder={isAliExpressMode ? ALIEXPRESS_SAMPLE_URL : t('input.urls.placeholder')}
+                      placeholder={t('input.urls.placeholder')}
                       className="w-full p-2.5 text-xs font-mono rounded-md bg-zinc-900/90 border border-border text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-1 focus:ring-zinc-400 resize-y leading-relaxed"
                       value={productUrlsText}
                       onChange={(e) => setProductUrlsText(e.target.value)}
@@ -1788,7 +2052,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                     </div>
 
                     <p className="text-[10px] text-zinc-500 leading-tight">
-                      {t(isAliExpressMode ? 'input.aliexpress.validation' : 'input.urls.help')}
+                      {t('input.urls.help')}
                     </p>
                   </div>
                 ) : (
@@ -1818,24 +2082,32 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                               <span>{t('platform.detecting')}</span>
                             </div>
                           )}
-                          {!isDetectingPlatform && detectedPlatform !== 'unknown' && (
+                          {!isDetectingPlatform && (
                             <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border ${
                               detectedPlatform === 'shopify'
                                 ? 'bg-emerald-950/60 border-emerald-800/60 text-emerald-300'
-                                : 'bg-indigo-950/60 border-indigo-800/60 text-indigo-300'
+                                : detectedPlatform === 'custom'
+                                  ? 'bg-amber-950/50 border-amber-800/60 text-amber-300'
+                                  : detectedPlatform === 'unknown'
+                                    ? 'bg-rose-950/60 border-rose-800/60 text-rose-300'
+                                    : 'bg-indigo-950/60 border-indigo-800/60 text-indigo-300'
                             }`}>
                               {detectedPlatform === 'shopify' ? (
-                                <><ShieldCheck className="h-3.5 w-3.5" /><span>{t('platform.shopify')}</span></>
+                                <><ShieldCheck className="h-3.5 w-3.5 shrink-0" /><span>{t('platform.shopify')}</span></>
+                              ) : detectedPlatform === 'custom' ? (
+                                <><Globe className="h-3.5 w-3.5 shrink-0" /><span>{platformDetails || t('platform.custom')}</span></>
+                              ) : detectedPlatform === 'unknown' ? (
+                                <><AlertTriangle className="h-3.5 w-3.5 shrink-0" /><span>{platformDetails || t('platform.unknown')}</span></>
                               ) : (
-                                <><Zap className="h-3.5 w-3.5" /><span>{t('platform.bigcommerce')}</span></>
+                                <><Zap className="h-3.5 w-3.5 shrink-0" /><span>{t(detectedPlatform === 'woocommerce' ? 'platform.woocommerce' : 'platform.bigcommerce')}</span></>
                               )}
                             </div>
                           )}
                         </>
                       )}
 
-                      {/* Shopify: Scan Collections — show for shopify or unknown */}
-                      {!isDetectingPlatform && (detectedPlatform === 'shopify' || detectedPlatform === 'unknown') && (
+                      {/* Shopify / WooCommerce: Scan Collections */}
+                      {!isDetectingPlatform && (detectedPlatform === 'shopify' || detectedPlatform === 'woocommerce') && (
                         <Button
                           type="button"
                           variant="secondary"
@@ -1858,8 +2130,8 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                         </Button>
                       )}
 
-                      {/* BigCommerce: Scan Sitemap — show for bigcommerce or unknown */}
-                      {!isDetectingPlatform && (detectedPlatform === 'bigcommerce' || detectedPlatform === 'unknown') && (
+                      {/* BigCommerce: Scan Sitemap */}
+                      {!isDetectingPlatform && detectedPlatform === 'bigcommerce' && (
                         <div className="space-y-1.5">
                           <Button
                             type="button"
@@ -1927,15 +2199,25 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                       </button>
                     </div>
 
+                    <div className="flex items-center gap-1.5 flex-wrap text-xs">
+                      <span className="text-[11px] text-zinc-500">WooCommerce:</span>
+                      <button type="button" onClick={() => handleUrlChange('https://qinelle.com')} disabled={isCrawling}
+                        className="px-2 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 border border-zinc-800 text-[11px] transition-colors">
+                        Qinelle
+                      </button>
+                    </div>
+
                     {/* Target Scope Toggle */}
-                    {parsedUrl.isValid && (
+                    {parsedUrl.isValid && detectedPlatform !== 'unknown' && (
                       <div className="p-3 rounded-lg bg-zinc-900/90 border border-border space-y-2.5">
                         <div className="flex items-center justify-between text-xs">
                           <span className="text-zinc-400 font-medium">{t('scope.label')}</span>
                           <span className="text-zinc-200 font-mono text-[11px]">
-                            {collectionMode === 'all'
-                              ? t('scope.all_desc')
-                              : t('scope.custom_desc', { selected: selectedCollectionHandles.length, total: discoveredCollections.length })}
+                            {detectedPlatform === 'custom'
+                              ? (collectionMode === 'all' ? t('scope.custom_all_desc') : t('scope.custom_cat_desc'))
+                              : collectionMode === 'all'
+                                ? t('scope.all_desc')
+                                : t('scope.custom_desc', { selected: selectedCollectionHandles.length, total: discoveredCollections.length })}
                           </span>
                         </div>
 
@@ -1961,20 +2243,20 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                             }`}
                             onClick={() => {
                               setCollectionMode('custom');
-                              if (discoveredCollections.length === 0) {
+                              if (detectedPlatform !== 'custom' && discoveredCollections.length === 0) {
                                 handleScanCollections();
                               }
                             }}
                             disabled={isCrawling}
                           >
-                            {t('scope.custom_label')}
+                            {detectedPlatform === 'custom' ? t('scope.custom_cat_label') : t('scope.custom_label')}
                           </button>
                         </div>
                       </div>
                     )}
 
                     {/* Compact Collections Selector List */}
-                    {(discoveredCollections.length > 0 || collectionMode === 'custom') && (
+                    {(discoveredCollections.length > 0 || (collectionMode === 'custom' && detectedPlatform !== 'custom' && detectedPlatform !== 'unknown')) && (
                       <div className="pt-2 space-y-2.5 border-t border-border/60">
                         <div className="flex items-center justify-between text-xs">
                           <span className="font-semibold text-zinc-200 flex items-center gap-1.5">
@@ -2104,9 +2386,6 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
 
               <CardContent className="p-5 space-y-4">
                 {/* Target Market & Auto Currency Conversion with Switch */}
-                {isAliExpressMode ? (
-                  <p className="text-xs text-zinc-400">{t('input.aliexpress.usd_price')}</p>
-                ) : (
                   <div className="p-3.5 rounded-lg bg-zinc-900/90 border border-border space-y-2.5 transition-all">
                     <div className="flex items-center justify-between text-xs">
                       <div className="flex items-center gap-2">
@@ -2191,7 +2470,6 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                       </div>
                     )}
                   </div>
-                )}
 
 
                 {/* Custom Collection Option with Switch */}
@@ -2357,17 +2635,15 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                         {t('settings.tags_help')}
                       </p>
 
-                      {!isAliExpressMode && (
-                        <label className="flex items-center gap-2 cursor-pointer text-zinc-400 hover:text-zinc-200">
-                          <Checkbox
-                            checked={fetchCollectionsAlso}
-                            onCheckedChange={(c) => setFetchCollectionsAlso(!!c)}
-                            disabled={isCrawling}
-                            className="h-3.5 w-3.5 rounded"
-                          />
-                          <span className="text-[11px]">{t('settings.fetch_categories_also')}</span>
-                        </label>
-                      )}
+                      <label className="flex items-center gap-2 cursor-pointer text-zinc-400 hover:text-zinc-200">
+                        <Checkbox
+                          checked={fetchCollectionsAlso}
+                          onCheckedChange={(c) => setFetchCollectionsAlso(!!c)}
+                          disabled={isCrawling}
+                          className="h-3.5 w-3.5 rounded"
+                        />
+                        <span className="text-[11px]">{t('settings.fetch_categories_also')}</span>
+                      </label>
                     </div>
                   </div>
                 )}
@@ -2397,6 +2673,12 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                         </span>
                         <ArrowRight className="h-4 w-4 ml-1 opacity-70" />
                       </Button>
+                    ) : detectedPlatform === 'woocommerce' ? (
+                      <Button type="button" size="lg" onClick={handleStartWooCrawl} disabled={!parsedUrl.isValid || isDetectingPlatform}
+                        className="w-full h-11 text-xs sm:text-sm font-semibold gap-2 bg-zinc-100 text-zinc-950 hover:bg-zinc-200">
+                        <Play className="h-4 w-4 fill-current" />
+                        <span>{t('button.start_woocommerce')}</span>
+                      </Button>
                     ) : (detectedPlatform === 'bigcommerce' || (detectedPlatform !== 'shopify' && bcProductUrls.length > 0)) ? (
                       <Button
                         type="button"
@@ -2414,13 +2696,41 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                         </span>
                         <ArrowRight className="h-4 w-4 ml-1 opacity-70" />
                       </Button>
+                    ) : detectedPlatform === 'custom' ? (
+                      <Button
+                        type="button"
+                        variant="default"
+                        size="lg"
+                        onClick={handleStartCustomCrawl}
+                        disabled={!parsedUrl.isValid || isDetectingPlatform}
+                        className="w-full h-11 text-xs sm:text-sm font-semibold gap-2 bg-zinc-100 text-zinc-950 hover:bg-zinc-200"
+                      >
+                        <Play className="h-4 w-4 fill-current" />
+                        <span>
+                          {collectionMode === 'custom'
+                            ? t('button.start_custom_category')
+                            : t('button.start_custom_all')}
+                        </span>
+                        <ArrowRight className="h-4 w-4 ml-1 opacity-70" />
+                      </Button>
+                    ) : detectedPlatform === 'unknown' ? (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="lg"
+                        disabled
+                        className="w-full h-11 text-xs sm:text-sm font-semibold gap-2 bg-zinc-900 text-zinc-500 border border-zinc-800 cursor-not-allowed"
+                      >
+                        <AlertTriangle className="h-4 w-4" />
+                        <span>{t('button.platform_required')}</span>
+                      </Button>
                     ) : (
                     <Button
                       type="button"
                       variant="default"
                       size="lg"
                       onClick={handleStartCrawl}
-                      disabled={!parsedUrl.isValid}
+                      disabled={!parsedUrl.isValid || isDetectingPlatform}
                       className="w-full h-11 text-xs sm:text-sm font-semibold gap-2 bg-zinc-100 text-zinc-950 hover:bg-zinc-200"
                     >
                       <Play className="h-4 w-4 fill-current" />
@@ -2769,7 +3079,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                             <TableHead className="text-xs font-semibold text-zinc-400">{t('table.col_vendor')}</TableHead>
                             <TableHead className="text-xs font-semibold text-zinc-400">{t('table.col_variants')}</TableHead>
                             <TableHead className="text-xs font-semibold text-zinc-400">
-                              {t('table.col_price')} {!products.some((product) => product._aliexpress) && (effectiveTargetCurrency !== 'ORIGINAL' ? `(${effectiveTargetCurrency})` : '(Gốc)')}
+                              {t('table.col_price')} ({effectiveTargetCurrency !== 'ORIGINAL' ? effectiveTargetCurrency : 'Gốc'})
                             </TableHead>
                             <TableHead className="text-xs font-semibold text-zinc-400">{t('table.col_tags')}</TableHead>
                           </TableRow>
@@ -2779,7 +3089,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                             const firstImg = prod.images?.[0]?.src;
                             const priceMin = prod.variants?.[0]?.price;
                             const prodCurrency = prod._sourceCurrency || 'USD';
-                            const prodTargetCurrency = prod._aliexpress ? 'USD' : effectiveTargetCurrency;
+                            const prodTargetCurrency = effectiveTargetCurrency;
                             const prodRate = prodTargetCurrency === 'ORIGINAL'
                               ? 1.0
                               : (prod._exchangeRate && prod._exchangeRate > 0)

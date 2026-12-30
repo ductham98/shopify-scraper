@@ -1,4 +1,3 @@
-import { getAliExpressProductId, isAliExpressHost } from './aliexpress-url';
 import { ParsedShopifyUrl } from '../types/shopify';
 
 /**
@@ -39,8 +38,8 @@ export function parseShopifyUrl(input: string): ParsedShopifyUrl {
     const baseUrl = `${urlObj.protocol}//${urlObj.host}`;
     const pathname = urlObj.pathname;
 
-    // Check if URL points directly to a collection:
-    // e.g., /collections/mens-shoes or /collections/frontpage/
+    // Check if URL points directly to a Shopify collection or WooCommerce product-category:
+    // e.g., /collections/mens-shoes or /product-category/clothing/hoodies/
     const collectionMatch = pathname.match(/\/collections\/([^/?#]+)/i);
 
     if (collectionMatch && collectionMatch[1]) {
@@ -52,6 +51,22 @@ export function parseShopifyUrl(input: string): ParsedShopifyUrl {
         type: 'collection',
         collectionHandle: handle,
       };
+    }
+
+    const cleanPath = pathname.replace(/\/page\/\d+\/?$/i, '').replace(/\/+$/, '');
+    const wooCategoryMatch = cleanPath.match(/\/product-category\/(.+)$/i);
+    if (wooCategoryMatch && wooCategoryMatch[1]) {
+      const segments = wooCategoryMatch[1].split('/').filter(Boolean);
+      const handle = decodeURIComponent(segments[segments.length - 1] || '').toLowerCase();
+      if (handle) {
+        return {
+          isValid: true,
+          rawInput: input,
+          baseUrl,
+          type: 'collection',
+          collectionHandle: handle,
+        };
+      }
     }
 
     return {
@@ -98,8 +113,6 @@ export interface ParsedProductUrl {
   handle?: string;
   collectionHandle?: string;
   isShopifyPattern: boolean;
-  isAliExpress?: boolean;
-  aliExpressProductId?: string;
   isUnsupportedPlatform?: boolean;
   unsupportedPlatformName?: string;
 }
@@ -173,17 +186,6 @@ export function parseProductUrl(input: string): ParsedProductUrl {
 
     const baseUrl = `${urlObj.protocol}//${urlObj.host}`;
     const pathname = urlObj.pathname;
-    if (isAliExpressHost(urlObj.hostname)) {
-      return {
-        isValid: true,
-        rawUrl: input,
-        normalizedUrl: normalized,
-        baseUrl,
-        isShopifyPattern: false,
-        isAliExpress: true,
-        aliExpressProductId: getAliExpressProductId(urlObj),
-      };
-    }
     const unsupportedCheck = checkUnsupportedPlatform(urlObj.hostname);
 
     const productMatch = pathname.match(/\/products\/([^/?#]+)/i);
