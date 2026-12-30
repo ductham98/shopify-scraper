@@ -756,6 +756,127 @@ function ScraperApp() {
     }
   };
 
+  const handleStartCustomCrawl = async () => {
+    if (!parsedUrl.isValid) return;
+    setIsCrawling(true);
+    isStopRequested.current = false;
+    setProducts([]);
+    setFailedUrls([]);
+    setCollections([]);
+    setLogs([]);
+    setCurrentPage(0);
+    setCurrentCollectionProgress('');
+    setActiveTab('products');
+
+    const loaded = new Map<string, ShopifyProduct>();
+    const failed: FailedUrlItem[] = [];
+    const rates = new Map<string, number>();
+    const categoryList: ShopifyCollection[] = [];
+    let fatalError = '';
+
+    try {
+      const startFromCategoryPage = collectionMode === 'custom';
+      addLog(`[Custom Web] Bắt đầu cào ${startFromCategoryPage ? `trang danh mục ${urlInput}` : `toàn bộ store ${parsedUrl.baseUrl}`}...`);
+
+      const queue: (string | undefined)[] = [startFromCategoryPage ? urlInput : undefined];
+      const seenPages = new Set<string>();
+      const visitedProducts = new Set<string>();
+      const limit = typeof maxProductsLimit === 'number' ? maxProductsLimit : Infinity;
+      let processed = 0;
+
+      while (queue.length > 0 && !isStopRequested.current && processed < limit) {
+        const path = queue.shift();
+        if (path && seenPages.has(path)) continue;
+        if (path) seenPages.add(path);
+
+        setProgressStatus(`[Custom Web] Đang quét ${path ? `trang ${seenPages.size}` : 'sitemap/trang chủ'}...`);
+        const discRes = await fetch(
+          `/api/custom?${new URLSearchParams({ url: urlInput, action: 'discover', ...(path ? { path } : {}) })}`,
+          { signal: AbortSignal.timeout(30000) }
+        );
+        const discData = await discRes.json();
+        if (!discRes.ok) {
+          throw new Error(discData.error || `Không quét được ${path || urlInput} (HTTP ${discRes.status})`);
+        }
+
+        if (Array.isArray(discData.sitemaps)) queue.push(...discData.sitemaps);
+        if (Array.isArray(discData.next)) queue.push(...discData.next);
+        setCurrentPage(seenPages.size || 1);
+
+        const productLinks = Array.isArray(discData.products) ? (discData.products as string[]) : [];
+        for (const productUrl of productLinks) {
+          if (visitedProducts.has(productUrl) || isStopRequested.current || processed >= limit) continue;
+          visitedProducts.add(productUrl);
+          processed++;
+          setCurrentCollectionProgress(`${processed}`);
+          setProgressStatus(`[Custom Web] Đang tải sản phẩm ${processed}...`);
+
+          try {
+            const prodRes = await fetch(
+              `/api/custom?${new URLSearchParams({ url: urlInput, action: 'product', productUrl })}`,
+              { signal: AbortSignal.timeout(30000) }
+            );
+            const prodData = await prodRes.json();
+            if (!prodRes.ok || !prodData.product) {
+              throw new Error(prodData.error || `HTTP ${prodRes.status}`);
+            }
+            if (isStopRequested.current) break;
+
+            const product = prodData.product as ShopifyProduct & { _currency?: string };
+            const currency = product._currency || product._sourceCurrency || 'USD';
+            const pair = `${currency}->${effectiveTargetCurrency}`;
+            let rate = 1;
+            if (effectiveTargetCurrency !== 'ORIGINAL' && currency !== effectiveTargetCurrency) {
+              rate = rates.get(pair) || await fetchLiveWiseRate(currency, effectiveTargetCurrency);
+              rates.set(pair, rate);
+            }
+            product._exchangeRate = rate;
+            product._targetCurrency = effectiveTargetCurrency;
+            product._originalPrice = product.variants[0]?.price;
+
+            const custom = exportConfig.targetCollection?.trim();
+            if (custom) product.collections = Array.from(new Set([...(product.collections || []), custom]));
+
+            loaded.set(String(product.id || productUrl), product);
+            setProducts(Array.from(loaded.values()));
+            addLog(`✓ [Custom Web] ${processed}: ${product.title} (${product.variants.length} biến thể, ${product.images.length} ảnh)`);
+          } catch (err) {
+            const reason = err instanceof Error ? err.message : String(err);
+            failed.push({ index: processed, url: productUrl, reason });
+            setFailedUrls([...failed]);
+            addLog(`[Custom Web] Bỏ qua ${productUrl}: ${reason}`);
+          }
+
+          if (requestDelay && !isStopRequested.current) await sleep(requestDelay);
+        }
+      }
+
+      if (!visitedProducts.size && !isStopRequested.current) {
+        throw new Error('Không tìm thấy link sản phẩm nào từ sitemap hoặc trang đã nhập.');
+      }
+    } catch (error) {
+      fatalError = error instanceof Error ? error.message : String(error);
+      addLog(`[Custom Web] Lỗi: ${fatalError}`);
+    } finally {
+      const titles = new Set(Array.from(loaded.values()).flatMap((p) => p.collections || []));
+      for (const title of Array.from(titles)) {
+        if (!categoryList.some((c) => c.title === title)) {
+          categoryList.push({
+            id: `custom-category-${title}`,
+            title,
+            handle: title.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+          });
+        }
+      }
+      setDiscoveredCollections(categoryList);
+      setCollections(categoryList);
+      const status = fatalError ? `Lỗi: ${fatalError}` : isStopRequested.current ? 'Đã dừng' : 'Hoàn tất';
+      setProgressStatus(`[Custom Web] ${status}. ${loaded.size} sản phẩm, ${failed.length} lỗi.`);
+      addLog(`[Custom Web] ${status}. ${loaded.size} sản phẩm, ${failed.length} lỗi.`);
+      setIsCrawling(false);
+    }
+  };
+
   // Scan Store Collections
   const handleScanCollections = async () => {
     if (!parsedUrl.isValid) {
@@ -1322,6 +1443,26 @@ function ScraperApp() {
             }
           } catch {
             // Non-blocking
+          }
+
+          if (!product) {
+            try {
+              const customRes = await fetch(
+                `/api/custom?${new URLSearchParams({ url: item.normalizedUrl, action: 'product' })}`,
+                { signal: AbortSignal.timeout(15000) }
+              );
+              if (customRes.ok) {
+                const customData = await customRes.json();
+                if (customData.product) {
+                  product = customData.product as ShopifyProduct;
+                  if (customData.product._currency) {
+                    detectedCurrency = customData.product._currency;
+                  }
+                }
+              }
+            } catch {
+              // Non-blocking
+            }
           }
 
           if (!product) {
@@ -1984,14 +2125,18 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                               <span>{t('platform.detecting')}</span>
                             </div>
                           )}
-                          {!isDetectingPlatform && detectedPlatform !== 'unknown' && (
+                          {!isDetectingPlatform && (
                             <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border ${
                               detectedPlatform === 'shopify'
                                 ? 'bg-emerald-950/60 border-emerald-800/60 text-emerald-300'
-                                : 'bg-indigo-950/60 border-indigo-800/60 text-indigo-300'
+                                : detectedPlatform === 'unknown'
+                                  ? 'bg-amber-950/50 border-amber-800/60 text-amber-300'
+                                  : 'bg-indigo-950/60 border-indigo-800/60 text-indigo-300'
                             }`}>
                               {detectedPlatform === 'shopify' ? (
                                 <><ShieldCheck className="h-3.5 w-3.5" /><span>{t('platform.shopify')}</span></>
+                              ) : detectedPlatform === 'unknown' ? (
+                                <><Globe className="h-3.5 w-3.5" /><span>{t('platform.custom')}</span></>
                               ) : (
                                 <><Zap className="h-3.5 w-3.5" /><span>{t(detectedPlatform === 'woocommerce' ? 'platform.woocommerce' : 'platform.bigcommerce')}</span></>
                               )}
@@ -2107,9 +2252,11 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                         <div className="flex items-center justify-between text-xs">
                           <span className="text-zinc-400 font-medium">{t('scope.label')}</span>
                           <span className="text-zinc-200 font-mono text-[11px]">
-                            {collectionMode === 'all'
-                              ? t('scope.all_desc')
-                              : t('scope.custom_desc', { selected: selectedCollectionHandles.length, total: discoveredCollections.length })}
+                            {detectedPlatform === 'unknown'
+                              ? (collectionMode === 'all' ? t('scope.custom_all_desc') : t('scope.custom_cat_desc'))
+                              : collectionMode === 'all'
+                                ? t('scope.all_desc')
+                                : t('scope.custom_desc', { selected: selectedCollectionHandles.length, total: discoveredCollections.length })}
                           </span>
                         </div>
 
@@ -2135,20 +2282,20 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                             }`}
                             onClick={() => {
                               setCollectionMode('custom');
-                              if (discoveredCollections.length === 0) {
+                              if (detectedPlatform !== 'unknown' && discoveredCollections.length === 0) {
                                 handleScanCollections();
                               }
                             }}
                             disabled={isCrawling}
                           >
-                            {t('scope.custom_label')}
+                            {detectedPlatform === 'unknown' ? t('scope.custom_cat_label') : t('scope.custom_label')}
                           </button>
                         </div>
                       </div>
                     )}
 
                     {/* Compact Collections Selector List */}
-                    {(discoveredCollections.length > 0 || collectionMode === 'custom') && (
+                    {(discoveredCollections.length > 0 || (collectionMode === 'custom' && detectedPlatform !== 'unknown')) && (
                       <div className="pt-2 space-y-2.5 border-t border-border/60">
                         <div className="flex items-center justify-between text-xs">
                           <span className="font-semibold text-zinc-200 flex items-center gap-1.5">
@@ -2591,6 +2738,23 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                           {bcProductUrls.length > 0
                             ? t('button.start_bigcommerce_count', { count: typeof maxProductsLimit === 'number' ? Math.min(maxProductsLimit, bcProductUrls.length) : bcProductUrls.length })
                             : t('button.start_bigcommerce')}
+                        </span>
+                        <ArrowRight className="h-4 w-4 ml-1 opacity-70" />
+                      </Button>
+                    ) : detectedPlatform === 'unknown' ? (
+                      <Button
+                        type="button"
+                        variant="default"
+                        size="lg"
+                        onClick={handleStartCustomCrawl}
+                        disabled={!parsedUrl.isValid || isDetectingPlatform}
+                        className="w-full h-11 text-xs sm:text-sm font-semibold gap-2 bg-zinc-100 text-zinc-950 hover:bg-zinc-200"
+                      >
+                        <Play className="h-4 w-4 fill-current" />
+                        <span>
+                          {collectionMode === 'custom'
+                            ? t('button.start_custom_category')
+                            : t('button.start_custom_all')}
                         </span>
                         <ArrowRight className="h-4 w-4 ml-1 opacity-70" />
                       </Button>
