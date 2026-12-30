@@ -47,6 +47,7 @@ import {
   FailedUrlItem,
 } from '../types/shopify';
 import { cn } from '../lib/utils';
+import { isFondmartUrl } from '../lib/fondmart-url';
 import {
   parseShopifyUrl,
   parseProductUrl,
@@ -796,6 +797,10 @@ function ScraperApp() {
           throw new Error(discData.error || `Không quét được ${path || urlInput} (HTTP ${discRes.status})`);
         }
 
+        if (typeof discData.warning === 'string') {
+          fatalError = discData.warning;
+          addLog(`[Custom Web] ${discData.warning}`);
+        }
         if (Array.isArray(discData.sitemaps)) queue.push(...discData.sitemaps);
         if (Array.isArray(discData.next)) queue.push(...discData.next);
         setCurrentPage(seenPages.size || 1);
@@ -1377,6 +1382,14 @@ function ScraperApp() {
           } catch {
             // Non-blocking probe
           }
+        }
+
+        if (!product && isFondmartUrl(item.normalizedUrl)) {
+          const response = await fetch(`/api/custom?${new URLSearchParams({ url: item.normalizedUrl, action: 'product' })}`, { signal: AbortSignal.timeout(30000) });
+          const data = await response.json();
+          if (!response.ok || !data.product) throw new Error(data.error || 'Không đọc được sản phẩm FondMart.');
+          product = data.product as ShopifyProduct;
+          detectedCurrency = data.product._currency || 'USD';
         }
 
         if (!product && /\/product\//i.test(new URL(item.normalizedUrl).pathname)) {

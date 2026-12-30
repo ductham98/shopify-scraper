@@ -143,3 +143,10 @@ Tồn kho hết hàng được xuất bằng 0. Khi nguồn không công bố s�
 Không thể cam kết tải mọi website: store riêng tư, yêu cầu đăng nhập, CAPTCHA, chặn bot, theme/headless không công bố dữ liệu và giới hạn tốc độ có thể ngăn việc đọc sản phẩm. Nhật ký và danh sách URL lỗi cho biết phần chưa tải được; kết quả không chứng minh toàn bộ danh mục ẩn đã được sao chép. Luồng này xuất file để import, không tự đăng sản phẩm lên tài khoản Shopify.
 
 Chạy kiểm tra WooCommerce và hồi quy AliExpress: `node --test tests/woocommerce.mjs tests/aliexpress-access.mjs`.
+
+## FondMart (Custom Website — hỗ trợ thử nghiệm)
+
+- Dán URL danh mục như `https://fondmart.com/women-clothing/tops/` vào **Store / Collection**. Công cụ nhận diện Custom Website và chọn trang danh mục thay vì WooCommerce hoặc toàn bộ sitemap.
+- Có thể dùng **Product Links List** với URL sản phẩm FondMart. Bộ đọc Nuxt SSR trích xuất dữ liệu công khai `productDetail`, `variantColorGroupInfo`, `imageList` và `sonSku` theo từng màu/size; giữ giá USD, SKU từng biến thể, ảnh gốc, ảnh biến thể và mô tả thuộc tính. Khi nguồn có tồn kho dương, sử dụng thiết lập tồn kho mặc định khi xuất; hết hàng giữ 0. HTML fallback vẫn dành cho sản phẩm một màu có dữ liệu xác minh được.
+- Tự theo link phân trang có trong HTML. Nếu website chỉ điều khiển phân trang bằng JavaScript và không công bố URL tiếp theo, công cụ báo kết quả có thể chưa đầy đủ. Sản phẩm thiếu dữ liệu biến thể được báo lỗi, không tự tạo tổ hợp màu/size.
+- Kiểm thử `node --test tests/custom-fondmart.mjs tests/woocommerce.mjs`. Fixture tổng hợp kiểm tra nhiều màu và an toàn parser; HTML thực tế tải từ trình duyệt có thể được kiểm tra bằng `FONDMART_HTML=/path/to/source.html node --test tests/custom-fondmart.mjs` (trang F00375644). Cần kiểm tra thêm các danh mục dài và nhiều màu trước khi import hàng loạt.

@@ -1,3 +1,4 @@
+import { isFondmartUrl, isFondmartProductPath } from './fondmart-url';
 import { ParsedShopifyUrl } from '../types/shopify';
 
 /**
@@ -37,6 +38,11 @@ export function parseShopifyUrl(input: string): ParsedShopifyUrl {
 
     const baseUrl = `${urlObj.protocol}//${urlObj.host}`;
     const pathname = urlObj.pathname;
+
+    if (isFondmartUrl(normalized) && pathname !== '/' && !isFondmartProductPath(pathname)) {
+      const handle = pathname.replace(/\/page\/\d+\/?$/i, '').split('/').filter(Boolean).pop();
+      if (handle) return { isValid: true, rawInput: input, baseUrl, type: 'collection', collectionHandle: handle };
+    }
 
     // Check if URL points directly to a Shopify collection or WooCommerce product-category:
     // e.g., /collections/mens-shoes or /product-category/clothing/hoodies/

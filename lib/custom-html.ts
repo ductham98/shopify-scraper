@@ -1,3 +1,6 @@
+import { readNuxtProductState, normalizeFondmartState } from './fondmart-state';
+import { isFondmartUrl, isFondmartProductPath } from './fondmart-url';
+import type { ShopifyProduct } from '../types/shopify';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 
@@ -372,7 +375,73 @@ function parseOffer(rawOffers: unknown): { price: string; currency: string; inSt
   return { price: '', currency: 'USD', inStock: true };
 }
 
+/** Read the visible FondMart product detail, never invent a color/size combination. */
+function extractFondmartProduct(html: string, targetUrl: string): ShopifyProduct & { _currency: string; _url: string; _source: string } {
+  const fail = (reason: string): never => { throw new CustomScrapeError(`FondMart: ${reason}`); };
+  const url = new URL(targetUrl);
+  if (!isFondmartProductPath(url.pathname)) fail('URL không phải trang sản phẩm.');
+  const clean = (value: string) => decodeHtmlEntities(value.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()).replace(/\s+/g, ' ').trim();
+  const body = html.replace(/<!--[\s\S]*?-->|<(script|style|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ');
+  const title = clean(body.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1] || '');
+  const detail = clean(body.slice(body.search(/<h1\b/i))).split(/More From This Vendor/i)[0];
+  const sku = detail.match(/\bSKU\s*:\s*(F\d+)\b/i)?.[1]?.toUpperCase() || '';
+  const vendor = detail.match(/\bVendor\s*:\s*(.*?)\s+SKU\s*:/i)?.[1] || '';
+  const color = detail.match(/\bColor\s*:\s*(.*?)\s+Size\s*:/i)?.[1]?.trim() || '';
+  const sizeSection = detail.match(/\bSize\s*:\s*([\s\S]*?)\bAdd to Cart\b/i)?.[1] || '';
+  if (!title || !sku || !color || !sizeSection) fail('Không xác minh được thông tin sản phẩm, màu hoặc danh sách size trong HTML công khai.');
+
+  // Public product-image alt labels identify the color; do not mix recommendation images.
+  const gallery = new Map<string, string[]>();
+  for (const match of Array.from(body.matchAll(/<img\b([^>]*)>/gi))) {
+    const attrs = match[1];
+    const attr = (name: string) => decodeHtmlEntities(attrs.match(new RegExp(`(?:^|\\s)${name}\\s*=\\s*["']([^"']*)["']`, 'i'))?.[1] || '');
+    const alt = attr('alt').trim();
+    const prefix = `product - wholesale ${title} - `;
+    if (!alt.toLowerCase().startsWith(prefix.toLowerCase())) continue;
+    const shade = alt.slice(prefix.length).trim().toLowerCase();
+    const image = normalizeImageUrls(attr('data-src') || attr('data-original') || attr('src'), targetUrl)[0];
+    const list = gallery.get(shade) || [];
+    if (image && !list.includes(image)) list.push(image);
+    gallery.set(shade, list);
+  }
+  const colorKey = color.toLowerCase();
+  if (gallery.size !== 1 || !gallery.has(colorKey)) fail('Không xác minh được toàn bộ màu/ảnh; sản phẩm nhiều màu cần dữ liệu biến thể theo từng màu.');
+  const images = gallery.get(colorKey)!;
+  if (!images.length) fail('Không tìm thấy URL ảnh sản phẩm.');
+
+  const sizePrice = /(?:^|\s)((?:\d?X{1,5}[SL]|[SML]|\d+(?:\.\d+)?(?:\s*[-–]\s*\d+)?|One Size|Free Size))\s+USD\s*(\d+(?:\.\d{1,2})?)\b/gi;
+  const entries = Array.from(sizeSection.matchAll(sizePrice));
+  const advertisedPrices = Array.from(sizeSection.matchAll(/\b(?:USD|EUR|GBP|CAD|AUD|JPY|CNY|HKD|NZD|SGD|CHF)\s*\d/gi)).length;
+  if (!entries.length || entries.length !== advertisedPrices) fail('Không xác minh được đầy đủ giá USD theo từng size.');
+  const seen = new Set<string>();
+  const variants = entries.map((entry, index) => {
+    const size = entry[1].trim();
+    const row = sizeSection.slice(entry.index! + entry[0].length, entries[index + 1]?.index ?? sizeSection.length);
+    const out = /\b(?:Temporarily\s+)?Out of Stock\b/i.test(row);
+    const stockLabels = Array.from(row.matchAll(/\b(?:(?:Temporarily\s+)?Out of Stock|In Stock)\b/gi));
+    if (stockLabels.length !== 1 || seen.has(size.toLowerCase())) fail('Không xác minh được tồn kho hoặc có size trùng.');
+    seen.add(size.toLowerCase());
+    return { id: `${sku}-${size}`, title: `${color} / ${size}`, price: entry[2], sku: null, position: index + 1,
+      option1: color, option2: size, option3: null, inventory_quantity: out ? 0 : undefined, image_id: 1, requires_shipping: true };
+  });
+  const description = detail.match(/\bDescription\s+(.+?)(?:\s+Show more|\s+Size Chart|\s+Return Policy)/i)?.[1] || '';
+  if (!description) fail('Không xác minh được mô tả sản phẩm.');
+  const escape = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const handle = url.pathname.split('/').filter(Boolean).pop()!.replace(/\.html$/i, '').toLowerCase();
+  const categories = extractCategories(extractJsonLdBlocks(html), html, title);
+  return { id: sku, handle, title, vendor, body_html: `<p>${escape(description)}</p>`, product_type: categories[categories.length - 1] || '',
+    tags: categories.join(', '), collections: categories, status: variants.every((v) => v.inventory_quantity === 0) ? 'draft' : 'active',
+    variants, images: images.map((src, i) => ({ id: i + 1, position: i + 1, src, alt: title })),
+    options: [{ name: 'Color', position: 1, values: [color] }, { name: 'Size', position: 2, values: variants.map((v) => v.option2) }],
+    _currency: 'USD', _source: 'fondmart', _url: targetUrl };
+}
+
 export function extractCustomProduct(html: string, targetUrl: string) {
+  if (isFondmartUrl(targetUrl)) {
+    const state = readNuxtProductState(html);
+    if (state) return normalizeFondmartState(state, html, targetUrl);
+    return extractFondmartProduct(html, targetUrl);
+  }
   const blocks = extractJsonLdBlocks(html);
   const meta = extractMetaMap(html);
   const micro = extractMicrodata(html);
@@ -539,6 +608,7 @@ const SKIP_PATH_PATTERN = /^\/$|\/(?:cart|checkout|account|login|register|signup
 
 export function parseCustomDiscovery(text: string, inputUrl: string) {
   const base = new URL(inputUrl);
+  const isFondmart = isFondmartUrl(inputUrl);
   const sameHost = (candidate: string) => {
     try {
       return sameOriginHost(new URL(candidate, inputUrl), base);
@@ -566,7 +636,7 @@ export function parseCustomDiscovery(text: string, inputUrl: string) {
   if (/<(?:\w+:)?urlset\b/i.test(text)) {
     const products = locs.filter((u) => {
       const path = new URL(u).pathname;
-      return !SKIP_PATH_PATTERN.test(path);
+      return isFondmart ? isFondmartProductPath(path) : !SKIP_PATH_PATTERN.test(path);
     });
     return {
       sitemaps: [] as string[],
@@ -579,6 +649,9 @@ export function parseCustomDiscovery(text: string, inputUrl: string) {
   const primaryProducts: string[] = [];
   const fallbackProducts: string[] = [];
   const next: string[] = [];
+  const pageNumber = (url: URL) => Number(url.pathname.match(/\/page\/(\d+)\/?$/i)?.[1] || url.searchParams.get('page') || 1);
+  const pageScope = (url: URL) => url.pathname.replace(/\/page\/\d+\/?$/i, '').replace(/\/+$/, '');
+  const sameCategoryNext = (url: URL) => pageScope(url) === pageScope(base) && pageNumber(url) === pageNumber(base) + 1;
 
   // Check <link rel="next" href="..."> in <head>
   const headNext = text.match(/<link\b[^>]*rel\s*=\s*["']next["'][^>]*href\s*=\s*["']([^"']+)["']/i);
@@ -611,13 +684,21 @@ export function parseCustomDiscovery(text: string, inputUrl: string) {
     const cls = classMatch?.[1] || '';
     const aria = ariaMatch?.[1] || '';
 
-    if (/\bnext\b/i.test(rel) || /\bnext\b/i.test(cls) || /\bnext\b/i.test(aria)) {
+    if ((isFondmart && sameCategoryNext(resolved)) || /\bnext\b/i.test(rel) || /\bnext\b/i.test(cls) || /\bnext\b/i.test(aria)) {
       if (!next.includes(resolved.href)) next.push(resolved.href);
       continue;
     }
 
     if (SKIP_PATH_PATTERN.test(resolved.pathname)) continue;
     if (/\.(?:jpg|jpeg|png|webp|gif|svg|pdf|css|js|xml)$/i.test(resolved.pathname)) continue;
+
+    if (isFondmart) {
+      if (isFondmartProductPath(resolved.pathname)) {
+        resolved.search = '';
+        if (!primaryProducts.includes(resolved.href)) primaryProducts.push(resolved.href);
+      }
+      continue;
+    }
 
     const looksLikeProduct =
       /\/(?:product|products|item|items|p|dp|shop|san-pham)\//i.test(resolved.pathname) ||
@@ -638,7 +719,10 @@ export function parseCustomDiscovery(text: string, inputUrl: string) {
 
   return {
     sitemaps: [] as string[],
-    products: primaryProducts.length ? primaryProducts : fallbackProducts,
+    products: isFondmart || primaryProducts.length ? primaryProducts : fallbackProducts,
     next,
+    ...(isFondmart && !next.length && Number(text.replace(/<[^>]*>/g, ' ').match(/Total\s+(\d+)\s+pages/i)?.[1]) > pageNumber(base)
+      ? { warning: 'FondMart: HTML không công bố link phân trang tiếp theo. Kết quả có thể chỉ gồm trang hiện tại.' }
+      : {}),
   };
 }

@@ -1,3 +1,5 @@
+import { isFondmartUrl } from './fondmart-url';
+
 /**
  * Platform detection utilities.
  * Determines whether a store is Shopify, WooCommerce or BigCommerce based on URL and API probing.
@@ -10,6 +12,8 @@ export type Platform = 'shopify' | 'bigcommerce' | 'woocommerce' | 'custom' | 'u
  */
 export function guessPlatformFromUrl(url: string): Platform {
   if (!url) return 'unknown';
+
+  if (isFondmartUrl(url)) return 'custom';
 
   const lower = url.toLowerCase();
 
