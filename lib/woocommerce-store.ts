@@ -92,6 +92,35 @@ export async function fetchWoo(base: URL, resource: string, query: Record<string
   throw lastError;
 }
 
+export async function resolveWooCategoryIds(base: URL, rawCategory: string): Promise<string> {
+  const parts = rawCategory.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length) return '';
+  if (parts.every((part) => /^\d+$/.test(part))) return parts.join(',');
+
+  const slugToId = new Map<string, string>();
+  let page = 1;
+  while (page <= 20) {
+    const result = await fetchWoo(base, 'products/categories', { per_page: '100', page: String(page) });
+    if (!Array.isArray(result.data)) break;
+    for (const item of result.data) {
+      if (item && typeof item.id === 'number' && typeof item.slug === 'string') {
+        slugToId.set(item.slug.toLowerCase(), String(item.id));
+      }
+    }
+    const hasMore = result.totalPages ? page < result.totalPages : result.data.length === 100;
+    if (!hasMore) break;
+    page++;
+  }
+
+  const resolved = parts
+    .map((part) => (/^\d+$/.test(part) ? part : slugToId.get(part.toLowerCase())))
+    .filter((id): id is string => Boolean(id));
+  if (!resolved.length) {
+    throw new WooError('Không tìm thấy danh mục WooCommerce phù hợp.', 404);
+  }
+  return Array.from(new Set(resolved)).join(',');
+}
+
 export async function readWooProduct(base: URL, id?: string, slug?: string) {
   let parent: WooProduct;
   if (id) {

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { fetchWoo, readWooProduct, wooBaseUrl, sameWooStore, WooError } from '../../../lib/woocommerce-store';
+import { fetchWoo, readWooProduct, resolveWooCategoryIds, wooBaseUrl, sameWooStore, WooError } from '../../../lib/woocommerce-store';
 import { discoverWooPage, probeWooHtml, readWooHtmlProduct } from '../../../lib/woocommerce-fallback';
 import { decodeWooText } from '../../../lib/woocommerce-product';
 
@@ -37,7 +37,10 @@ export async function GET(request: NextRequest) {
     const params: Record<string, string> = { per_page: action === 'probe' ? '1' : '100', page };
     if (action !== 'categories') {
       params.orderby = 'id'; params.order = 'asc';
-      if (query.get('category')) params.category = query.get('category')!;
+      const rawCategory = query.get('category');
+      if (action === 'catalog' && rawCategory) {
+        params.category = await resolveWooCategoryIds(base, rawCategory);
+      }
     }
     if (action === 'probe') {
       try {

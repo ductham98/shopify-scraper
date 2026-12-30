@@ -621,7 +621,11 @@ function ScraperApp() {
     }
     setDiscoveredCollections(found);
     setCollections(found);
-    setSelectedCollectionHandles(found.map((c) => c.handle));
+    if (parsedUrl.type === 'collection' && parsedUrl.collectionHandle && found.some((c) => c.handle === parsedUrl.collectionHandle)) {
+      setSelectedCollectionHandles([parsedUrl.collectionHandle]);
+    } else {
+      setSelectedCollectionHandles(found.map((c) => c.handle));
+    }
     return found;
   };
 
@@ -662,7 +666,7 @@ function ScraperApp() {
           const product = detail.product as ShopifyProduct;
           if (source === 'html' && collectionMode === 'custom') {
             const selectedTitles = discoveredCollections.filter((c) => selectedCollectionHandles.includes(c.handle)).map((c) => c.title);
-            if (!product.collections?.some((title) => selectedTitles.includes(title))) return;
+            if (selectedTitles.length > 0 && !product.collections?.some((title) => selectedTitles.includes(title))) return;
           }
           const currency = product._sourceCurrency || 'USD';
           const pair = `${currency}->${effectiveTargetCurrency}`;
@@ -687,10 +691,18 @@ function ScraperApp() {
         }
         if (requestDelay && !isStopRequested.current) await sleep(requestDelay);
       };
+      const wooCategoryParam = collectionMode === 'custom'
+        ? selectedCollectionHandles
+            .map((handle) => {
+              const matched = discoveredCollections.find((c) => c.handle === handle);
+              return matched && /^\d+$/.test(String(matched.id)) ? String(matched.id) : handle;
+            })
+            .join(',')
+        : '';
       try {
         while (!isStopRequested.current && processed < limit) {
           setProgressStatus(`[WooCommerce] Đang tải trang ${page}...`);
-          const data = await wooRequest({ action: 'catalog', page: String(page), ...(collectionMode === 'custom' ? { category: selectedCollectionHandles.join(',') } : {}) });
+          const data = await wooRequest({ action: 'catalog', page: String(page), ...(wooCategoryParam ? { category: wooCategoryParam } : {}) });
           const batch = data.products as { id: number; url: string; title: string }[];
           if (!batch.length) break;
           setCurrentPage(page);
@@ -701,7 +713,7 @@ function ScraperApp() {
       } catch (error) {
         // Keep successfully loaded API products when a later page fails; fallback discovery deduplicates URLs.
         addLog(`[WooCommerce] Chuyển sang sitemap/trang sản phẩm: ${error instanceof Error ? error.message : String(error)}`);
-        const queue: (string | undefined)[] = [undefined];
+        const queue: (string | undefined)[] = [collectionMode === 'custom' && parsedUrl.type === 'collection' ? urlInput : undefined];
         const seenPages = new Set<string>();
         let triedShop = false;
         let discoveryErrors = 0;
