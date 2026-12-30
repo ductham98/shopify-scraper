@@ -47,7 +47,7 @@ import {
   FailedUrlItem,
 } from '../types/shopify';
 import { cn } from '../lib/utils';
-import { isFondmartUrl } from '../lib/fondmart-url';
+import { isFondmartUrl, fondmartPageNumber, nextFondmartPage, assertFondmartPageProgress } from '../lib/fondmart-url';
 import {
   parseShopifyUrl,
   parseProductUrl,
@@ -774,6 +774,7 @@ function ScraperApp() {
 
     try {
       const startFromCategoryPage = collectionMode === 'custom';
+      const fondmartCategory = startFromCategoryPage && isFondmartUrl(urlInput);
       addLog(`[Custom Web] Bắt đầu cào ${startFromCategoryPage ? `trang danh mục ${urlInput}` : `toàn bộ store ${parsedUrl.baseUrl}`}...`);
 
       const queue: (string | undefined)[] = [startFromCategoryPage ? urlInput : undefined];
@@ -781,6 +782,7 @@ function ScraperApp() {
       const visitedProducts = new Set<string>();
       const limit = typeof maxProductsLimit === 'number' ? maxProductsLimit : Infinity;
       let processed = 0;
+      let fondmartTotalPages: number | undefined;
 
       while (queue.length > 0 && !isStopRequested.current && processed < limit) {
         const path = queue.shift();
@@ -806,12 +808,27 @@ function ScraperApp() {
         setCurrentPage(seenPages.size || 1);
 
         const productLinks = Array.isArray(discData.products) ? (discData.products as string[]) : [];
+        let pageLabel = '';
+        if (fondmartCategory) {
+          const currentUrl = new URL(path || urlInput, parsedUrl.baseUrl);
+          const page = typeof discData.pagination?.current === 'number' ? discData.pagination.current : fondmartPageNumber(currentUrl);
+          const total = discData.pagination?.total;
+          if (Number.isSafeInteger(total) && total > 0) fondmartTotalPages = total;
+          assertFondmartPageProgress(productLinks, visitedProducts, page);
+          // Some SSR responses omit pagination markup; retain the last observed total.
+          if (fondmartTotalPages !== undefined && page < fondmartTotalPages && !queue.length && productLinks.length) {
+            queue.push(nextFondmartPage(currentUrl));
+          }
+          pageLabel = `trang ${page}${fondmartTotalPages !== undefined ? `/${fondmartTotalPages}` : ''}`;
+          setCurrentPage(page);
+          addLog(`[FondMart] ${pageLabel}: ${productLinks.length} link sản phẩm, ${productLinks.filter(link => !visitedProducts.has(link)).length} mới.`);
+        }
         for (const productUrl of productLinks) {
           if (visitedProducts.has(productUrl) || isStopRequested.current || processed >= limit) continue;
           visitedProducts.add(productUrl);
           processed++;
           setCurrentCollectionProgress(`${processed}`);
-          setProgressStatus(`[Custom Web] Đang tải sản phẩm ${processed}...`);
+          setProgressStatus(`[Custom Web] Đang tải sản phẩm ${processed}${pageLabel ? ` (${pageLabel})` : ''}...`);
 
           try {
             const prodRes = await fetch(

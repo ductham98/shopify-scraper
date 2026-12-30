@@ -1,5 +1,5 @@
 import { readNuxtProductState, normalizeFondmartState } from './fondmart-state';
-import { isFondmartUrl, isFondmartProductPath } from './fondmart-url';
+import { isFondmartUrl, isFondmartProductPath, fondmartPageNumber, sameFondmartListing, nextFondmartPage } from './fondmart-url';
 import type { ShopifyProduct } from '../types/shopify';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
@@ -649,14 +649,17 @@ export function parseCustomDiscovery(text: string, inputUrl: string) {
   const primaryProducts: string[] = [];
   const fallbackProducts: string[] = [];
   const next: string[] = [];
-  const pageNumber = (url: URL) => Number(url.pathname.match(/\/page\/(\d+)\/?$/i)?.[1] || url.searchParams.get('page') || 1);
-  const pageScope = (url: URL) => url.pathname.replace(/\/page\/\d+\/?$/i, '').replace(/\/+$/, '');
-  const sameCategoryNext = (url: URL) => pageScope(url) === pageScope(base) && pageNumber(url) === pageNumber(base) + 1;
+  const currentPage = fondmartPageNumber(base);
+  const sameCategoryNext = (url: URL) => sameFondmartListing(url, base) && fondmartPageNumber(url) === currentPage + 1;
+  const visibleText = isFondmart ? decodeHtmlEntities(text.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]*>/g, ' ')) : '';
+  const total = Number(visibleText.match(/\bTotal\s+([\d,]+)\s+pages?\b/i)?.[1]?.replace(/,/g, ''));
+  const totalPages = Number.isSafeInteger(total) && total > 0 ? total : undefined;
 
   // Check <link rel="next" href="..."> in <head>
   const headNext = text.match(/<link\b[^>]*rel\s*=\s*["']next["'][^>]*href\s*=\s*["']([^"']+)["']/i);
   if (headNext?.[1] && sameHost(headNext[1])) {
-    next.push(new URL(decodeHtmlEntities(headNext[1]), inputUrl).href);
+    const candidate = new URL(decodeHtmlEntities(headNext[1]), inputUrl);
+    if (!isFondmart || sameCategoryNext(candidate)) next.push(candidate.href);
   }
 
   const anchorRegex = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
@@ -684,7 +687,7 @@ export function parseCustomDiscovery(text: string, inputUrl: string) {
     const cls = classMatch?.[1] || '';
     const aria = ariaMatch?.[1] || '';
 
-    if ((isFondmart && sameCategoryNext(resolved)) || /\bnext\b/i.test(rel) || /\bnext\b/i.test(cls) || /\bnext\b/i.test(aria)) {
+    if (isFondmart ? sameCategoryNext(resolved) : /\bnext\b/i.test(rel) || /\bnext\b/i.test(cls) || /\bnext\b/i.test(aria)) {
       if (!next.includes(resolved.href)) next.push(resolved.href);
       continue;
     }
@@ -717,12 +720,25 @@ export function parseCustomDiscovery(text: string, inputUrl: string) {
     }
   }
 
+  if (isFondmart && !isFondmartProductPath(base.pathname)) {
+    // SSR may render numeric pagination without usable hrefs. The live storefront
+    // exposes /page/N/ after hydration; only advance when its public total confirms it.
+    if (totalPages !== undefined) {
+      const following = currentPage < totalPages && primaryProducts.length
+        ? [next[0] || nextFondmartPage(base)] : [];
+      return {
+        sitemaps: [] as string[], products: primaryProducts, next: following,
+        pagination: { current: currentPage, total: totalPages },
+        ...((currentPage > totalPages || (!primaryProducts.length && currentPage > 1))
+          ? { warning: `FondMart: Không xác minh được sản phẩm trên trang ${currentPage}/${totalPages}.` } : {}),
+      };
+    }
+    return { sitemaps: [] as string[], products: primaryProducts, next: next.slice(0, 1) };
+  }
+
   return {
     sitemaps: [] as string[],
     products: isFondmart || primaryProducts.length ? primaryProducts : fallbackProducts,
     next,
-    ...(isFondmart && !next.length && Number(text.replace(/<[^>]*>/g, ' ').match(/Total\s+(\d+)\s+pages/i)?.[1]) > pageNumber(base)
-      ? { warning: 'FondMart: HTML không công bố link phân trang tiếp theo. Kết quả có thể chỉ gồm trang hiện tại.' }
-      : {}),
   };
 }

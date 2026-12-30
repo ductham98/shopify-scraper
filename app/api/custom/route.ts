@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isFondmartUrl, fondmartPageNumber, sameFondmartListing } from '../../../lib/fondmart-url';
 import {
   CustomScrapeError,
   extractCustomProduct,
@@ -20,6 +21,10 @@ async function discoverCustomStore(base: URL, path?: string) {
       accept: 'text/xml,application/xml,text/html,*/*',
       timeout: 18000,
     });
+    if (isFondmartUrl(target.href) && fondmartPageNumber(target) > 1 &&
+        (!sameFondmartListing(target, page.url) || fondmartPageNumber(page.url) !== fondmartPageNumber(target))) {
+      throw new CustomScrapeError(`FondMart: Trang ${fondmartPageNumber(target)} chuyển hướng sang trang khác; không thể tiếp tục chính xác.`);
+    }
     return parseCustomDiscovery(page.text, page.url.href);
   }
 

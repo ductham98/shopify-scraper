@@ -18,6 +18,7 @@ function moduleUrl(path) {
 const { extractCustomProduct, parseCustomDiscovery } = await import(moduleUrl(new URL('../lib/custom-html.ts', import.meta.url)));
 const { guessPlatformFromUrl } = await import(moduleUrl(new URL('../lib/platform-detector.ts', import.meta.url)));
 const { parseShopifyUrl } = await import(moduleUrl(new URL('../lib/shopify-url.ts', import.meta.url)));
+const { fondmartPageNumber, sameFondmartListing, nextFondmartPage, assertFondmartPageProgress } = await import(moduleUrl(new URL('../lib/fondmart-url.ts', import.meta.url)));
 const { generateShopifyProductCsv } = await import(moduleUrl(new URL('../lib/csv-exporter.ts', import.meta.url)));
 const category = 'https://fondmart.com/women-clothing/tops/';
 const product = 'https://fondmart.com/product/example-shirt-f00123456.html';
@@ -38,9 +39,51 @@ test('discovery filters nonproduct links, removes tracking and follows actual pa
   assert.deepEqual(data.products, [product]);
   assert.deepEqual(data.next, [`${category}page/2/`]);
 });
-test('missing pagination links warns rather than pretending to complete a multi-page category', () => {
-  const data = parseCustomDiscovery(`<a href="${product}">Product</a>Total <strong>117</strong> pages`, category);
-  assert.ok(data.warning);
+test('SSR without usable pagination href advances via the verified FondMart route up to total pages', () => {
+  const html = `<a href="${product}">Product</a><div class="pageNumber-wrap"><a href="javascript:;" class="number-page active">1</a><a href="javascript:;" class="number-page">2</a></div>Total <strong>117</strong> pages`;
+  const first = parseCustomDiscovery(html, category);
+  assert.deepEqual(first.next, [`${category}page/2/`]);
+  assert.deepEqual(first.pagination,{current:1,total:117});
+  assert.equal(first.warning,undefined);
+  const second = parseCustomDiscovery(html, `${category}page/2/`);
+  assert.deepEqual(second.next,[`${category}page/3/`]);
+  const last = parseCustomDiscovery(html, `${category}page/117/`);
+  assert.deepEqual(last.next,[]);
+  assert.equal(last.pagination.current,117);
+});
+test('FondMart pagination preserves listing filters and ignores cross-category or far-ahead links', () => {
+  const html = `<a href="${product}">Product</a><a rel="next" href="/women-clothing/dresses/page/2/">Next</a><a href="/women-clothing/tops/page/99/">99</a>Total 117 pages`;
+  const result = parseCustomDiscovery(html, `${category}?minPrice=10&sort=price`);
+  assert.deepEqual(result.next,[`${category}page/2/?minPrice=10&sort=price`]);
+  assert.equal(sameFondmartListing(new URL(`${category}?sort=price&minPrice=10`),new URL(result.next[0])),true);
+  assert.equal(fondmartPageNumber(new URL(result.next[0])),2);
+});
+test('FondMart empty pages / repeated links halt, overlaps with new products are allowed', () => {
+  const first = new Set([product]);
+  assert.throws(()=>assertFondmartPageProgress([product],first,2), /đã quét/);
+  assert.throws(()=>assertFondmartPageProgress([],first,2), /không trả về sản phẩm/);
+  assert.doesNotThrow(()=>assertFondmartPageProgress([product,product.replace('123456','123457')],first,2));
+  assert.doesNotThrow(()=>assertFondmartPageProgress([product],new Set(),1));
+  const data = parseCustomDiscovery('Total 117 pages', `${category}page/2/`);
+  assert.deepEqual(data.next,[]); assert.ok(data.warning);
+});
+test('FondMart does not invent page count from embedded script or follow a next link beyond last page', () => {
+  const data = parseCustomDiscovery(`<a href="${product}">Product</a><script>const label = 'Total 117 pages'</script>`,category);
+  assert.deepEqual(data.next,[]);
+  const last = parseCustomDiscovery(`<a href="${product}">Product</a><a href="${category}page/118/">Next</a>Total 117 pages`,`${category}page/117/`);
+  assert.deepEqual(last.next,[]);
+});
+test('pagination traverses every announced page without skipping or looping', () => {
+  let url = category;
+  const pages = [];
+  for (let i=1; i<=117; i++) {
+    pages.push(url);
+    const data = parseCustomDiscovery(`<a href="${product}">Product</a>Total 117 pages`,url);
+    assert.equal(data.pagination.current,i);
+    url = data.next[0];
+  }
+  assert.equal(url,undefined); assert.equal(new Set(pages).size,117);
+  assert.equal(nextFondmartPage(new URL(`${category}?page=2`)),`${category}page/3/`);
 });
 test('one-color detail retains actual size prices, images and stock without inventing variant SKUs', () => {
   const p = extractCustomProduct(detail, product);
