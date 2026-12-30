@@ -129,3 +129,17 @@ craw-shopify/
 - Đa số các store Shopify đều mở công khai endpoint `/products.json` và `/collections.json`.
 - Một số store có kích hoạt tường lửa Cloudflare cực kỳ nghiêm ngặt hoặc cài đặt mật khẩu truy cập store (Password-protected store) sẽ không thể truy cập được dữ liệu công khai. Công cụ sẽ hiển thị thông báo lỗi rõ ràng nếu phát hiện tình trạng này.
 - Công cụ đã thiết lập độ trễ an toàn giữa các trang sản phẩm (mặc định 300ms - 400ms) để đảm bảo không bị Shopify khóa tạm thời do gửi yêu cầu quá dồn dập.
+
+## WooCommerce → Shopify CSV
+
+- Trong **Store / Collection**, nhập URL store (ví dụ `https://qinelle.com`), đợi nhận diện **WooCommerce**, rồi bấm **Crawl WooCommerce products**. Có thể quét danh mục, chọn danh mục, giới hạn số sản phẩm và dừng tiến trình như luồng hiện có.
+- Trong **Product Links List**, dán URL sản phẩm WooCommerce, mỗi dòng một URL. Ví dụ: `https://qinelle.com/product/sleeveless-front-hook-recovery-bodysuit-stage-2-bbl-safe/`.
+- Dùng nút xuất CSV hoặc ZIP hiện có để nhập vào Shopify. Dữ liệu gồm mô tả HTML, ảnh gốc, ảnh biến thể, SKU được công bố, từng tổ hợp tùy chọn, giá và giá gốc khi giảm giá. Danh mục được ánh xạ vào Collection/Tags. Tiền tệ được đọc từ nguồn; tùy chọn quy đổi hiện có vẫn áp dụng.
+
+Công cụ thử WooCommerce Store API (`/wp-json/wc/store/v1`), đường WordPress REST thay thế (`?rest_route=`), rồi sitemap XML/trang shop và trang sản phẩm. Với trang sản phẩm tiêu chuẩn, công cụ đọc dữ liệu `data-product_variations`; nếu trang dùng AJAX, công cụ xác minh các tổ hợp qua endpoint công khai `wc-ajax=get_variation`. Không cần cài plugin hoặc API key trên store nguồn. WordPress cài trong thư mục con được hỗ trợ khi nhập đúng URL gốc của WordPress.
+
+Tồn kho hết hàng được xuất bằng 0. Khi nguồn không công bố số lượng chính xác, sản phẩm còn hàng dùng mức tồn kho mặc định bạn chọn. Thuộc tính thứ 3 trở đi được gộp vào tùy chọn thứ 3 để phù hợp CSV Shopify. Sản phẩm grouped/external hoặc dữ liệu không đủ để xác minh sẽ xuất hiện trong danh sách lỗi, không xuất thành sản phẩm giả hoặc mất biến thể.
+
+Không thể cam kết tải mọi website: store riêng tư, yêu cầu đăng nhập, CAPTCHA, chặn bot, theme/headless không công bố dữ liệu và giới hạn tốc độ có thể ngăn việc đọc sản phẩm. Nhật ký và danh sách URL lỗi cho biết phần chưa tải được; kết quả không chứng minh toàn bộ danh mục ẩn đã được sao chép. Luồng này xuất file để import, không tự đăng sản phẩm lên tài khoản Shopify.
+
+Chạy kiểm tra WooCommerce và hồi quy AliExpress: `node --test tests/woocommerce.mjs tests/aliexpress-access.mjs`.
