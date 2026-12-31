@@ -34,12 +34,32 @@ export function sameFondmartListing(a: URL, b: URL): boolean {
     fondmartPageScope(a) === fondmartPageScope(b) && filterKey(a) === filterKey(b);
 }
 
-export function nextFondmartPage(url: URL): string {
+export type FondmartPageRange = { start: number; end?: number };
+
+export function parseFondmartPageRange(start: string, end: string): FondmartPageRange | null {
+  const parse = (value: string) => /^\d+$/.test(value.trim()) ? Number(value.trim()) : NaN;
+  const first = start.trim() ? parse(start) : 1;
+  const last = end.trim() ? parse(end) : undefined;
+  if (!Number.isSafeInteger(first) || first < 1 ||
+      (last !== undefined && (!Number.isSafeInteger(last) || last < first))) return null;
+  return { start: first, end: last };
+}
+
+export function fondmartPageUrl(url: URL, page: number): string {
   const next = new URL(url.href);
-  next.pathname = `${fondmartPageScope(url)}/page/${fondmartPageNumber(url) + 1}/`;
+  next.pathname = page === 1 ? `${fondmartPageScope(url)}/` : `${fondmartPageScope(url)}/page/${page}/`;
   next.searchParams.delete('page');
   next.hash = '';
   return next.href;
+}
+
+export function nextFondmartPage(url: URL): string {
+  return fondmartPageUrl(url, fondmartPageNumber(url) + 1);
+}
+
+/** A requested end page and the storefront's known last page are both inclusive. */
+export function canAdvanceFondmartPage(page: number, range: FondmartPageRange, total?: number): boolean {
+  return (range.end === undefined || page < range.end) && (total === undefined || page < total);
 }
 
 /** Stop on empty/repeated later pages instead of silently reporting a partial crawl as complete. */

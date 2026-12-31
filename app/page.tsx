@@ -47,7 +47,7 @@ import {
   FailedUrlItem,
 } from '../types/shopify';
 import { cn } from '../lib/utils';
-import { isFondmartUrl, fondmartPageNumber, nextFondmartPage, assertFondmartPageProgress } from '../lib/fondmart-url';
+import { isFondmartUrl, fondmartPageNumber, fondmartPageUrl, nextFondmartPage, parseFondmartPageRange, canAdvanceFondmartPage, assertFondmartPageProgress } from '../lib/fondmart-url';
 import {
   parseShopifyUrl,
   parseProductUrl,
@@ -131,6 +131,11 @@ function ScraperApp() {
 
   // Advanced options
   const [maxProductsLimit, setMaxProductsLimit] = useState<number | 'all'>('all');
+  const [fondmartStartPage, setFondmartStartPage] = useState('');
+  const [fondmartEndPage, setFondmartEndPage] = useState('');
+  const showFondmartRange = !isProductLinksMode && detectedPlatform === 'custom' && collectionMode === 'custom' && isFondmartUrl(urlInput);
+  const fondmartRange = parseFondmartPageRange(fondmartStartPage, fondmartEndPage);
+  const invalidFondmartRange = showFondmartRange && !fondmartRange;
   const [requestDelay, setRequestDelay] = useState<number>(300);
   const [exportConfig, setExportConfig] = useState<ExportConfig>({
     status: 'active',
@@ -275,6 +280,8 @@ function ScraperApp() {
   // Sync auto-detected collection handle
   const handleUrlChange = (value: string) => {
     setUrlInput(value);
+    setFondmartStartPage('');
+    setFondmartEndPage('');
     setDiscoveredCollections([]);
     setSelectedCollectionHandles([]);
     setCollectionMode('all');
@@ -755,7 +762,7 @@ function ScraperApp() {
   };
 
   const handleStartCustomCrawl = async () => {
-    if (!parsedUrl.isValid) return;
+    if (!parsedUrl.isValid || invalidFondmartRange) return;
     setIsCrawling(true);
     isStopRequested.current = false;
     setProducts([]);
@@ -777,7 +784,12 @@ function ScraperApp() {
       const fondmartCategory = startFromCategoryPage && isFondmartUrl(urlInput);
       addLog(`[Custom Web] Bắt đầu cào ${startFromCategoryPage ? `trang danh mục ${urlInput}` : `toàn bộ store ${parsedUrl.baseUrl}`}...`);
 
-      const queue: (string | undefined)[] = [startFromCategoryPage ? urlInput : undefined];
+      const range = fondmartCategory ? fondmartRange : null;
+      const listingUrl = range ? new URL(/^https?:\/\//i.test(urlInput.trim()) ? urlInput.trim() : `https://${urlInput.trim()}`) : null;
+      const queue: (string | undefined)[] = [
+        range && listingUrl ? fondmartPageUrl(listingUrl, range.start) : startFromCategoryPage ? urlInput : undefined,
+      ];
+      if (range) addLog(`[FondMart] Phạm vi: trang ${range.start} – ${range.end ?? 'cuối'}.`);
       const seenPages = new Set<string>();
       const visitedProducts = new Set<string>();
       const limit = typeof maxProductsLimit === 'number' ? maxProductsLimit : Infinity;
@@ -789,7 +801,9 @@ function ScraperApp() {
         if (path && seenPages.has(path)) continue;
         if (path) seenPages.add(path);
 
-        setProgressStatus(`[Custom Web] Đang quét ${path ? `trang ${seenPages.size}` : 'sitemap/trang chủ'}...`);
+        const requestedPage = range && path ? fondmartPageNumber(new URL(path, parsedUrl.baseUrl)) : undefined;
+        if (range && requestedPage !== undefined && (requestedPage < range.start || (range.end !== undefined && requestedPage > range.end))) break;
+        setProgressStatus(`[Custom Web] Đang quét ${path ? `trang ${requestedPage ?? seenPages.size}` : 'sitemap/trang chủ'}...`);
         const discRes = await fetch(
           `/api/custom?${new URLSearchParams({ url: urlInput, action: 'discover', ...(path ? { path } : {}) })}`,
           { signal: AbortSignal.timeout(30000) }
@@ -812,12 +826,23 @@ function ScraperApp() {
         if (fondmartCategory) {
           const currentUrl = new URL(path || urlInput, parsedUrl.baseUrl);
           const page = typeof discData.pagination?.current === 'number' ? discData.pagination.current : fondmartPageNumber(currentUrl);
+          if (requestedPage !== undefined && page !== requestedPage) {
+            throw new Error(`FondMart: Yêu cầu trang ${requestedPage} nhưng nhận trang ${page}.`);
+          }
           const total = discData.pagination?.total;
           if (Number.isSafeInteger(total) && total > 0) fondmartTotalPages = total;
+          if (fondmartTotalPages !== undefined && page > fondmartTotalPages) {
+            throw new Error(`FondMart: Trang ${page} vượt quá tổng số ${fondmartTotalPages} trang.`);
+          }
           assertFondmartPageProgress(productLinks, visitedProducts, page);
           // Some SSR responses omit pagination markup; retain the last observed total.
-          if (fondmartTotalPages !== undefined && page < fondmartTotalPages && !queue.length && productLinks.length) {
+          if (range && !canAdvanceFondmartPage(page, range, fondmartTotalPages)) {
+            queue.length = 0;
+          } else if (fondmartTotalPages !== undefined && page < fondmartTotalPages && !queue.length && productLinks.length) {
             queue.push(nextFondmartPage(currentUrl));
+          }
+          if (range?.end !== undefined && page < range.end && fondmartTotalPages === undefined && !queue.length) {
+            fatalError = `FondMart: Không xác minh được trang tiếp theo sau trang ${page}; chưa xác nhận đã quét hết phạm vi yêu cầu.`;
           }
           pageLabel = `trang ${page}${fondmartTotalPages !== undefined ? `/${fondmartTotalPages}` : ''}`;
           setCurrentPage(page);
@@ -2277,6 +2302,29 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                             {detectedPlatform === 'custom' ? t('scope.custom_cat_label') : t('scope.custom_label')}
                           </button>
                         </div>
+                        {showFondmartRange && (
+                          <div className="space-y-2 border-t border-border/60 pt-2.5">
+                            <div className="grid grid-cols-2 gap-2">
+                              <div className="space-y-1 min-w-0">
+                                <label htmlFor="fondmart-page-start" className="text-[11px] font-medium text-zinc-400">{t('scope.fondmart_from')}</label>
+                                <Input id="fondmart-page-start" type="number" min={1} step={1}
+                                  value={fondmartStartPage} onChange={e => setFondmartStartPage(e.target.value)}
+                                  placeholder="1" disabled={isCrawling} aria-invalid={invalidFondmartRange}
+                                  aria-describedby="fondmart-range-hint" className="h-8 text-xs" />
+                              </div>
+                              <div className="space-y-1 min-w-0">
+                                <label htmlFor="fondmart-page-end" className="text-[11px] font-medium text-zinc-400">{t('scope.fondmart_to')}</label>
+                                <Input id="fondmart-page-end" type="number" min={1} step={1}
+                                  value={fondmartEndPage} onChange={e => setFondmartEndPage(e.target.value)}
+                                  placeholder={t('scope.fondmart_last')} disabled={isCrawling} aria-invalid={invalidFondmartRange}
+                                  aria-describedby="fondmart-range-hint" className="h-8 text-xs" />
+                              </div>
+                            </div>
+                            <p id="fondmart-range-hint" className={cn("text-[11px]", invalidFondmartRange ? "text-red-400" : "text-zinc-400")} role={invalidFondmartRange ? 'alert' : undefined}>
+                              {t(invalidFondmartRange ? 'scope.fondmart_invalid' : 'scope.fondmart_hint')}
+                            </p>
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -2754,7 +2802,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                         variant="default"
                         size="lg"
                         onClick={handleStartCustomCrawl}
-                        disabled={!parsedUrl.isValid || isDetectingPlatform}
+                        disabled={!parsedUrl.isValid || isDetectingPlatform || invalidFondmartRange}
                         className="w-full h-11 text-xs sm:text-sm font-semibold gap-2 bg-zinc-100 text-zinc-950 hover:bg-zinc-200"
                       >
                         <Play className="h-4 w-4 fill-current" />

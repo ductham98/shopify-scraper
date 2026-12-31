@@ -18,7 +18,7 @@ function moduleUrl(path) {
 const { extractCustomProduct, parseCustomDiscovery } = await import(moduleUrl(new URL('../lib/custom-html.ts', import.meta.url)));
 const { guessPlatformFromUrl } = await import(moduleUrl(new URL('../lib/platform-detector.ts', import.meta.url)));
 const { parseShopifyUrl } = await import(moduleUrl(new URL('../lib/shopify-url.ts', import.meta.url)));
-const { fondmartPageNumber, sameFondmartListing, nextFondmartPage, assertFondmartPageProgress } = await import(moduleUrl(new URL('../lib/fondmart-url.ts', import.meta.url)));
+const { fondmartPageNumber, sameFondmartListing, nextFondmartPage, fondmartPageUrl, parseFondmartPageRange, canAdvanceFondmartPage, assertFondmartPageProgress } = await import(moduleUrl(new URL('../lib/fondmart-url.ts', import.meta.url)));
 const { generateShopifyProductCsv } = await import(moduleUrl(new URL('../lib/csv-exporter.ts', import.meta.url)));
 const category = 'https://fondmart.com/women-clothing/tops/';
 const product = 'https://fondmart.com/product/example-shirt-f00123456.html';
@@ -84,6 +84,39 @@ test('pagination traverses every announced page without skipping or looping', ()
   }
   assert.equal(url,undefined); assert.equal(new Set(pages).size,117);
   assert.equal(nextFondmartPage(new URL(`${category}?page=2`)),`${category}page/3/`);
+});
+test('page range accepts empty and one-sided bounds, rejects invalid ranges', () => {
+  assert.deepEqual(parseFondmartPageRange('', ''), { start: 1, end: undefined });
+  assert.deepEqual(parseFondmartPageRange('', '10'), { start: 1, end: 10 });
+  assert.deepEqual(parseFondmartPageRange('11', ''), { start: 11, end: undefined });
+  assert.deepEqual(parseFondmartPageRange('11', '11'), { start: 11, end: 11 });
+  for (const [first, last] of [['0','10'], ['-1',''], ['2.5','10'], ['abc','10'], ['1','0'], ['11','10'], ['1','2.5'], ['1','1e3'], ['9007199254740992','']]) {
+    assert.equal(parseFondmartPageRange(first, last), null);
+  }
+});
+test('range crawler jumps directly to start and follows discovery through inclusive bounds', () => {
+  const input = new URL(`${category}page/8/?sort=price&minPrice=10#products`);
+  function crawl(first, last, total = 117) {
+    const range = parseFondmartPageRange(first, last);
+    let url = fondmartPageUrl(input, range.start);
+    const pages = [];
+    while (url) {
+      const data = parseCustomDiscovery(`<a href="${product}">Product</a>Total ${total} pages`, url);
+      pages.push(data.pagination.current);
+      assert.equal(new URL(url).search, '?sort=price&minPrice=10');
+      assert.equal(new URL(url).hash, '');
+      url = canAdvanceFondmartPage(data.pagination.current, range, total) ? data.next[0] : undefined;
+    }
+    return pages;
+  }
+  assert.deepEqual(crawl('1','10'), Array.from({length:10}, (_,i)=>i+1));
+  assert.deepEqual(crawl('11','20'), Array.from({length:10}, (_,i)=>i+11));
+  assert.deepEqual(crawl('11','11'), [11]);
+  assert.deepEqual(crawl('115','200'), [115,116,117]);
+  assert.deepEqual(crawl('115',''), [115,116,117]);
+  assert.deepEqual(crawl('',''), Array.from({length:117}, (_,i)=>i+1));
+  assert.equal(fondmartPageUrl(new URL(`${category}?page=11&sort=price`),1), `${category}?sort=price`);
+  assert.equal(canAdvanceFondmartPage(20, parseFondmartPageRange('11','20')), false);
 });
 test('one-color detail retains actual size prices, images and stock without inventing variant SKUs', () => {
   const p = extractCustomProduct(detail, product);
