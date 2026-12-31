@@ -96,9 +96,16 @@ export interface ParsedShopifyUrl {
   errorMessage?: string;
 }
 
+export interface PriceAdjustment {
+  direction: 'increase' | 'decrease';
+  unit: 'amount' | 'percent';
+  value: number;
+}
+
 export interface ExportConfig {
   status: 'active' | 'draft' | 'original';
   priceMultiplier: number;
+  priceAdjustment?: PriceAdjustment;
   customTag: string;
   vendorOverride: string;
   defaultInventoryQty: number;

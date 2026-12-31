@@ -1,3 +1,6 @@
+import type { PriceAdjustment } from '../types/shopify';
+import { calculateAdjustedPrice } from './price-adjustment';
+
 /**
  * Currency and Target Market conversion utilities.
  * Supports auto-detection of source currency, market selection,
@@ -333,14 +336,13 @@ export function formatCurrencyPrice(
   targetCurrency: string,
   exchangeRate: number = 1.0,
   multiplier: number = 1.0,
-  sourceCurrency?: string
+  sourceCurrency?: string,
+  adjustment?: PriceAdjustment
 ): string {
   const num = typeof rawPrice === 'number' ? rawPrice : parseFloat(rawPrice);
   if (isNaN(num)) return String(rawPrice || '-');
 
-  const rate = exchangeRate > 0 ? exchangeRate : 1.0;
-  const mult = multiplier > 0 ? multiplier : 1.0;
-  const finalVal = num * rate * mult;
+  const finalVal = calculateAdjustedPrice(num, multiplier, exchangeRate, adjustment);
 
   // Determine active currency code:
   // If targetCurrency is 'ORIGINAL' or empty, use the product's detected sourceCurrency.

@@ -1,5 +1,6 @@
-import { ShopifyProduct, ShopifyCollection, ExportConfig } from '../types/shopify';
+import { ShopifyProduct, ShopifyCollection, ExportConfig, PriceAdjustment } from '../types/shopify';
 import { getHighestExchangeRate } from './currency';
+import { calculateAdjustedPrice } from './price-adjustment';
 
 /**
  * Escapes a cell according to standard RFC-4180 CSV specifications.
@@ -49,13 +50,11 @@ function normalizeTags(tags: string | string[], extraTag?: string, extraCollecti
 /**
  * Calculates adjusted price based on multiplier and exchange rate
  */
-function calculatePrice(rawPrice: string | null | undefined, multiplier: number, exchangeRate: number = 1.0): string {
+function calculatePrice(rawPrice: string | null | undefined, multiplier: number, exchangeRate: number = 1.0, adjustment?: PriceAdjustment): string {
   if (!rawPrice) return '';
   const num = parseFloat(rawPrice);
   if (isNaN(num)) return rawPrice;
-  const rate = exchangeRate > 0 ? exchangeRate : 1.0;
-  const mult = multiplier > 0 ? multiplier : 1.0;
-  const adjusted = Math.round(num * rate * mult * 100) / 100;
+  const adjusted = calculateAdjustedPrice(num, multiplier, exchangeRate, adjustment);
   return adjusted.toFixed(2);
 }
 
@@ -219,8 +218,12 @@ export function generateShopifyProductCsv(products: ShopifyProduct[], config: Ex
               ? config.exchangeRate
               : getHighestExchangeRate(productCurrency, targetCurrency);
 
-      const price = variant ? calculatePrice(variant.price, config.priceMultiplier, productExchangeRate) : '';
-      const comparePrice = variant ? calculatePrice(variant.compare_at_price, config.priceMultiplier, productExchangeRate) : '';
+      const price = variant ? calculatePrice(variant.price, config.priceMultiplier, productExchangeRate, config.priceAdjustment) : '';
+      let comparePrice = variant ? calculatePrice(variant.compare_at_price, config.priceMultiplier, productExchangeRate, config.priceAdjustment) : '';
+      // A compare-at price equal to or below the selling price is no longer a valid discount.
+      if (config.priceAdjustment && config.priceAdjustment.value > 0 && comparePrice && price && Number(comparePrice) <= Number(price)) {
+        comparePrice = '';
+      }
 
       const row: string[] = [
         handle, // Handle

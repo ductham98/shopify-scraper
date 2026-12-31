@@ -13,7 +13,9 @@ function moduleUrl(path) {
   return url;
 }
 const { normalizeWooProduct, wooPrice } = await import(moduleUrl(new URL('../lib/woocommerce-product.ts', import.meta.url)));
-const { generateShopifyProductCsv } = await import(moduleUrl(new URL('../lib/csv-exporter.ts', import.meta.url)));
+const { generateShopifyProductCsv, generateShopifyProductCsvForCollection } = await import(moduleUrl(new URL('../lib/csv-exporter.ts', import.meta.url)));
+const { parsePriceAdjustmentValue, calculateAdjustedPrice } = await import(moduleUrl(new URL('../lib/price-adjustment.ts', import.meta.url)));
+const { formatCurrencyPrice } = await import(moduleUrl(new URL('../lib/currency.ts', import.meta.url)));
 const { wooBaseUrl, sameWooStore, fetchWoo, readWooProduct } = await import(moduleUrl(new URL('../lib/woocommerce-store.ts', import.meta.url)));
 const { detectPlatform, guessPlatformFromUrl } = await import(moduleUrl(new URL('../lib/platform-detector.ts', import.meta.url)));
 
@@ -63,6 +65,51 @@ test('Shopify CSV retains variant prices, compare-at, image, category and config
   assert.equal(rows[1][index('Variant Inventory Qty')], '27'); assert.equal(rows[2][index('Variant Inventory Qty')], '0');
   assert.equal(rows[2][index('Variant Image')], 'https://store.example/13.jpg');
   assert.equal(rows[1][index('Collection')], 'Dresses');
+});
+test('custom pricing supports four modes with decimal values and clamps reductions at zero', () => {
+  for (const [direction, unit, value, expected] of [
+    ['increase', 'amount', 10.25, 110.25], ['decrease', 'amount', 10.25, 89.75],
+    ['increase', 'percent', 20, 120], ['decrease', 'percent', 20, 80],
+    ['decrease', 'amount', 120, 0], ['decrease', 'percent', 100, 0],
+  ]) {
+    assert.equal(calculateAdjustedPrice(100, 1, 1, { direction, unit, value }), expected);
+  }
+  assert.equal(calculateAdjustedPrice(100, 2, 1.5, { direction:'increase', unit:'amount', value:10 }), 310);
+  assert.equal(calculateAdjustedPrice(100, 2, 1.5, { direction:'decrease', unit:'percent', value:10 }), 270);
+  assert.equal(calculateAdjustedPrice(19.99, 1, 1, { direction:'increase', unit:'percent', value:10 }), 21.99);
+});
+test('custom price input allows zero and decimals and rejects invalid prices', () => {
+  assert.equal(parsePriceAdjustmentValue('', 'increase','amount'), 0);
+  assert.equal(parsePriceAdjustmentValue('12.5','decrease','amount'), 12.5);
+  assert.equal(parsePriceAdjustmentValue('100','decrease','percent'), 100);
+  for (const invalid of ['-1', 'abc', 'NaN', 'Infinity', '1e3', '1.2.3']) {
+    assert.equal(parsePriceAdjustmentValue(invalid,'increase','amount'), null);
+  }
+  assert.equal(parsePriceAdjustmentValue('100.1','decrease','percent'), null);
+  assert.equal(parsePriceAdjustmentValue('150','increase','percent'), 150);
+});
+test('custom price adjusts all variant CSVs and preview consistently without mutating raw prices or cost', () => {
+  const product = normalizeWooProduct(makeParent(), makeDetails());
+  product.variants[0].cost_per_item = '20.00';
+  product.variants[1].compare_at_price = null;
+  const original = JSON.stringify(product);
+  const custom = { ...config, targetCurrency:'CAD', priceMultiplier:2, priceAdjustment:{ direction:'increase',unit:'amount',value:5 } };
+  product._exchangeRate = 1.5;
+  const rows = csvRows(generateShopifyProductCsv([product], custom));
+  const index = name => rows[0].indexOf(name);
+  assert.equal(rows[1][index('Variant Price')], '274.70');
+  assert.equal(rows[2][index('Variant Price')], '304.70');
+  assert.equal(rows[1][index('Variant Compare At Price')], '365.00');
+  assert.equal(rows[2][index('Variant Compare At Price')], '');
+  assert.equal(rows[1][index('Cost per item')], '30.00');
+  assert.match(formatCurrencyPrice('89.90','CAD',1.5,2,'USD',custom.priceAdjustment), /274\.70 CAD$/);
+  const collection = csvRows(generateShopifyProductCsvForCollection([product],'Dresses',custom));
+  assert.equal(collection[1][collection[0].indexOf('Variant Price')], '274.70');
+  const decreased = csvRows(generateShopifyProductCsv([product], { ...config, priceAdjustment:{ direction:'decrease',unit:'percent',value:100 }}));
+  assert.equal(decreased[1][index('Variant Price')], '0.00');
+  assert.equal(decreased[1][index('Variant Compare At Price')], '');
+  delete product._exchangeRate;
+  assert.equal(JSON.stringify(product), original);
 });
 test('missing variant data, duplicate combinations, unsupported types/options fail explicitly', () => {
   assert.throws(() => normalizeWooProduct(makeParent(), makeDetails().slice(0, 1)), /13/);

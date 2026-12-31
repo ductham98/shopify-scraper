@@ -44,9 +44,11 @@ import {
   ShopifyProduct,
   ShopifyCollection,
   ExportConfig,
+  PriceAdjustment,
   FailedUrlItem,
 } from '../types/shopify';
 import { cn } from '../lib/utils';
+import { parsePriceAdjustmentValue } from '../lib/price-adjustment';
 import { isFondmartUrl, fondmartPageNumber, fondmartPageUrl, nextFondmartPage, parseFondmartPageRange, canAdvanceFondmartPage, assertFondmartPageProgress } from '../lib/fondmart-url';
 import {
   parseShopifyUrl,
@@ -136,6 +138,15 @@ function ScraperApp() {
   const showFondmartRange = !isProductLinksMode && detectedPlatform === 'custom' && collectionMode === 'custom' && isFondmartUrl(urlInput);
   const fondmartRange = parseFondmartPageRange(fondmartStartPage, fondmartEndPage);
   const invalidFondmartRange = showFondmartRange && !fondmartRange;
+  const [customPriceEnabled, setCustomPriceEnabled] = useState(false);
+  const [customPriceDirection, setCustomPriceDirection] = useState<PriceAdjustment['direction']>('increase');
+  const [customPriceUnit, setCustomPriceUnit] = useState<PriceAdjustment['unit']>('amount');
+  const [customPriceInput, setCustomPriceInput] = useState('');
+  const customPriceValue = parsePriceAdjustmentValue(customPriceInput, customPriceDirection, customPriceUnit);
+  const invalidCustomPrice = customPriceEnabled && customPriceValue === null;
+  const priceAdjustment: PriceAdjustment | undefined = customPriceEnabled && customPriceValue !== null
+    ? { direction: customPriceDirection, unit: customPriceUnit, value: customPriceValue }
+    : undefined;
   const [requestDelay, setRequestDelay] = useState<number>(300);
   const [exportConfig, setExportConfig] = useState<ExportConfig>({
     status: 'active',
@@ -1645,7 +1656,8 @@ function ScraperApp() {
           productTargetCurrency,
           productRate,
           exportConfig.priceMultiplier,
-          detectedCurrency
+          detectedCurrency,
+          priceAdjustment
         );
 
         const rateNotice = (productTargetCurrency !== 'ORIGINAL' && detectedCurrency !== productTargetCurrency)
@@ -1726,8 +1738,12 @@ function ScraperApp() {
   };
 
   const handleExportProductCsv = () => {
+    if (invalidCustomPrice) {
+      alert(t('settings.custom_price.invalid'));
+      return;
+    }
     if (products.length === 0) return;
-    const csvString = generateShopifyProductCsv(products, exportConfig);
+    const csvString = generateShopifyProductCsv(products, { ...exportConfig, priceAdjustment });
     const blob = new Blob([csvString], { type: 'text/csv;charset=utf-8;' });
     const filename = `products_${products.length}_${getStoreIdentifier()}_${Date.now()}.csv`;
     downloadBlob(blob, filename);
@@ -1761,9 +1777,13 @@ function ScraperApp() {
   };
 
   const handleExportSingleCollection = (col: ShopifyCollection) => {
+    if (invalidCustomPrice) {
+      alert(t('settings.custom_price.invalid'));
+      return;
+    }
     if (products.length === 0) return;
     const colTitle = col.title || col.handle;
-    const colCsv = generateShopifyProductCsvForCollection(products, colTitle, exportConfig);
+    const colCsv = generateShopifyProductCsvForCollection(products, colTitle, { ...exportConfig, priceAdjustment });
     const blob = new Blob([colCsv], { type: 'text/csv;charset=utf-8;' });
     const filename = `products_${products.length}_${col.handle || 'collection'}_${Date.now()}.csv`;
     downloadBlob(blob, filename);
@@ -1771,12 +1791,16 @@ function ScraperApp() {
   };
 
   const handleExportZip = async () => {
+    if (invalidCustomPrice) {
+      alert(t('settings.custom_price.invalid'));
+      return;
+    }
     if (products.length === 0) return;
     const zip = new JSZip();
     const storeId = getStoreIdentifier();
 
     // 1. Master Products Import CSV (with primary collection in Collection column and all collections in Tags)
-    const productCsv = generateShopifyProductCsv(products, exportConfig);
+    const productCsv = generateShopifyProductCsv(products, { ...exportConfig, priceAdjustment });
     zip.file(`1_shopify_products_tong_hop_${storeId}.csv`, productCsv);
 
     // 2. Discover all distinct collections present in the scraped products
@@ -1797,7 +1821,7 @@ function ScraperApp() {
       const collectionsFolder = zip.folder('collections_import_tung_danh_muc');
       if (collectionsFolder) {
         for (const colName of Array.from(presentCollections)) {
-          const colCsv = generateShopifyProductCsvForCollection(products, colName, exportConfig);
+          const colCsv = generateShopifyProductCsvForCollection(products, colName, { ...exportConfig, priceAdjustment });
           const safeName = colName.replace(/[^a-zA-Z0-9_\u00C0-\u024F\u1EA0-\u1EF9-]/g, '_');
           collectionsFolder.file(`collection_${safeName}.csv`, colCsv);
         }
@@ -2544,6 +2568,63 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                 </div>
 
 
+                {/* Custom Price */}
+                <div className="p-3.5 rounded-lg bg-zinc-900/90 border border-border space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2">
+                      <Coins className="h-4 w-4 text-emerald-400 shrink-0" />
+                      <div>
+                        <span className="font-semibold text-zinc-200">{t('settings.custom_price.label')}</span>
+                        <div className="text-[11px] text-zinc-400 mt-0.5">
+                          {t('settings.custom_price.description')}
+                        </div>
+                      </div>
+                    </div>
+                    <Switch checked={customPriceEnabled} onCheckedChange={setCustomPriceEnabled}
+                      disabled={isCrawling} aria-label={t('settings.custom_price.label')} />
+                  </div>
+                  {customPriceEnabled && (
+                    <div className="pt-2 border-t border-border/60 space-y-2.5">
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="space-y-1 min-w-0">
+                          <label htmlFor="custom-price-direction" className="text-[11px] font-medium text-zinc-400">{t('settings.custom_price.direction')}</label>
+                          <select id="custom-price-direction" value={customPriceDirection}
+                            onChange={e => setCustomPriceDirection(e.target.value as PriceAdjustment['direction'])}
+                            disabled={isCrawling} className="w-full h-9 rounded-md border border-border bg-zinc-950 px-2 text-xs text-zinc-200 focus:outline-none focus:ring-1 focus:ring-zinc-400">
+                            <option value="increase">{t('settings.custom_price.increase')}</option>
+                            <option value="decrease">{t('settings.custom_price.decrease')}</option>
+                          </select>
+                        </div>
+                        <div className="space-y-1 min-w-0">
+                          <label htmlFor="custom-price-unit" className="text-[11px] font-medium text-zinc-400">{t('settings.custom_price.unit')}</label>
+                          <select id="custom-price-unit" value={customPriceUnit}
+                            onChange={e => setCustomPriceUnit(e.target.value as PriceAdjustment['unit'])}
+                            disabled={isCrawling} className="w-full h-9 rounded-md border border-border bg-zinc-950 px-2 text-xs text-zinc-200 focus:outline-none focus:ring-1 focus:ring-zinc-400">
+                            <option value="amount">{t('settings.custom_price.amount')}</option>
+                            <option value="percent">{t('settings.custom_price.percent')}</option>
+                          </select>
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <label htmlFor="custom-price-value" className="text-[11px] font-medium text-zinc-400">{t('settings.custom_price.value')}</label>
+                        <div className="flex items-center gap-2">
+                          <Input id="custom-price-value" type="text" inputMode="decimal" value={customPriceInput}
+                            onChange={e => setCustomPriceInput(e.target.value)} placeholder="0"
+                            disabled={isCrawling} aria-invalid={invalidCustomPrice} aria-describedby="custom-price-hint"
+                            className="h-9 text-xs bg-zinc-950 border-border" />
+                          <span className="text-xs text-zinc-400 shrink-0">
+                            {customPriceUnit === 'percent' ? '%' : effectiveTargetCurrency === 'ORIGINAL' ? t('settings.custom_price.source_currency') : effectiveTargetCurrency}
+                          </span>
+                        </div>
+                      </div>
+                      <p id="custom-price-hint" role={invalidCustomPrice ? 'alert' : undefined}
+                        className={cn('text-[11px] leading-relaxed', invalidCustomPrice ? 'text-red-400' : 'text-zinc-400')}>
+                        {t(invalidCustomPrice ? 'settings.custom_price.invalid' : 'settings.custom_price.hint')}
+                      </p>
+                    </div>
+                  )}
+                </div>
+
                 {/* Custom Collection Option with Switch */}
                 <div className="p-3.5 rounded-lg bg-zinc-900/90 border border-border space-y-2.5 transition-all">
                   <div className="flex items-center justify-between text-xs">
@@ -3190,7 +3271,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                             const priceMin = prod.variants?.[0]?.price;
                             const prodCurrency = prod._sourceCurrency || 'USD';
                             const prodTargetCurrency = effectiveTargetCurrency;
-                            const prodRate = prodTargetCurrency === 'ORIGINAL'
+                            const prodRate = prodTargetCurrency === 'ORIGINAL' || prodCurrency === prodTargetCurrency
                               ? 1.0
                               : (prod._exchangeRate && prod._exchangeRate > 0)
                                 ? prod._exchangeRate
@@ -3201,7 +3282,8 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                               prodTargetCurrency,
                               prodRate,
                               exportConfig.priceMultiplier,
-                              prodCurrency
+                              prodCurrency,
+                              priceAdjustment
                             );
                             return (
                               <TableRow key={prod.id || prod.handle} className="hover:bg-zinc-800/30 border-b border-border/50">
@@ -3263,7 +3345,7 @@ Nếu bạn chỉ muốn dùng Manual Collections (không dùng thẻ tag):
                                   </span>
                                 </TableCell>
                                 <TableCell className="font-mono font-semibold text-xs text-emerald-400">
-                                  <div>{priceMin ? displayConvertedPrice : '-'}</div>
+                                  <div>{priceMin && !invalidCustomPrice ? displayConvertedPrice : '-'}</div>
                                   {prodTargetCurrency !== 'ORIGINAL' && prodCurrency !== prodTargetCurrency && priceMin && (
                                     <div className="text-[10px] text-zinc-500 font-normal">
                                       Gốc: {prodCurrency} {priceMin} (Wise: ×{prodRate})
